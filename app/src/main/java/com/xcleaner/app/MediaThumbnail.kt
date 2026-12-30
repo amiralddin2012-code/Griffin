@@ -31,7 +31,7 @@ fun MediaThumbnail(file: File) {
                     "jpg","jpeg","png","webp","gif","bmp","heic","heif" -> BitmapFactory.decodeFile(file.absolutePath)
                     "mp4","mkv","mov","avi","webm","3gp","m4v" ->
                         if (Build.VERSION.SDK_INT >= 29) ThumbnailUtils.createVideoThumbnail(file, Size(256,256), null)
-                        else @Suppress("DEPRECATION") ThumbnailUtils.createVideoThumbnail(file.absolutePath, android.provider.MediaStore.Images.Thumbnails.MINI_KIND)
+                        else ThumbnailUtils.createVideoThumbnail(file.absolutePath, android.provider.MediaStore.Images.Thumbnails.MINI_KIND)
                     else -> null
                 }
             }.getOrNull()
