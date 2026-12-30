@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -35,7 +34,10 @@ class MainActivity : ComponentActivity() {
     private fun hasStorageAccess(): Boolean = if (Build.VERSION.SDK_INT >= 30) {
         Environment.isExternalStorageManager()
     } else {
-        checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        val read = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        val write = if (Build.VERSION.SDK_INT <= 28)
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED else true
+        read && write
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,81 +54,84 @@ class MainActivity : ComponentActivity() {
     private fun requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= 30) {
             try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:$packageName")))
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
             } catch (_: Exception) {
                 startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             }
         } else {
-            ActivityCompat.requestPermissions(this,
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 501)
+            val permissions = if (Build.VERSION.SDK_INT <= 28)
+                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            ActivityCompat.requestPermissions(this, permissions, 501)
         }
+    }
+
+    private fun openAppStorageSettings(packageName: String) {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun GriffinApp() {
         var theme by remember { mutableStateOf(AppThemePreset.OCEAN_DARK) }
-        var page by remember { mutableStateOf(0) }
+        var page by remember { mutableIntStateOf(0) }
         var scanning by remember { mutableStateOf(false) }
         var scanDone by remember { mutableStateOf(false) }
         var scanItems by remember { mutableStateOf<List<ScanItem>>(emptyList()) }
+        var selectedFiles by remember { mutableStateOf<Set<File>>(emptySet()) }
         var scanMessage by remember { mutableStateOf("") }
         var cleanMessage by remember { mutableStateOf("") }
         var showCleanConfirm by remember { mutableStateOf(false) }
+        var installedApps by remember { mutableStateOf<List<android.content.pm.ApplicationInfo>>(emptyList()) }
         val scope = rememberCoroutineScope()
         val storage = remember { Environment.getExternalStorageDirectory() }
-        val stats = remember(accessGranted, page, scanDone) {
-            android.os.StatFs(storage.path)
-        }
+        val stats = remember(accessGranted, page, scanDone) { android.os.StatFs(storage.path) }
         val total = stats.totalBytes.coerceAtLeast(1L)
         val used = (total - stats.availableBytes).coerceAtLeast(0L)
 
         GriffinTheme(theme) {
             Scaffold(
                 topBar = {
-                    TopAppBar(
-                        title = {
-                            Column {
-                                Text("Griffin")
-                                Text("CLEANING APP", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary)
-                            }
+                    TopAppBar(title = {
+                        Column {
+                            Text("Griffin")
+                            Text("CLEANING APP", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
                         }
-                    )
+                    })
                 },
                 bottomBar = {
                     NavigationBar {
-                        NavigationBarItem(selected = page == 0, onClick = { page = 0 },
-                            icon = { Text("⌂") }, label = { Text("الرئيسية") })
-                        NavigationBarItem(selected = page == 1, onClick = { page = 1 },
-                            icon = { Text("⚒") }, label = { Text("الأدوات") })
-                        NavigationBarItem(selected = page == 2, onClick = { page = 2 },
-                            icon = { Text("⚙") }, label = { Text("الإعدادات") })
+                        NavigationBarItem(selected = page == 0, onClick = { page = 0 }, icon = { Text("⌂") }, label = { Text("الرئيسية") })
+                        NavigationBarItem(selected = page == 1, onClick = {
+                            page = 1
+                            installedApps = try {
+                                @Suppress("DEPRECATION")
+                                packageManager.getInstalledApplications(0).filter { it.packageName != packageName }
+                                    .sortedBy { packageManager.getApplicationLabel(it).toString().lowercase() }
+                            } catch (_: Exception) { emptyList() }
+                        }, icon = { Text("▦") }, label = { Text("الأدوات") })
+                        NavigationBarItem(selected = page == 2, onClick = { page = 2 }, icon = { Text("⚙") }, label = { Text("الإعدادات") })
                     }
                 }
             ) { padding ->
                 when (page) {
-                    0 -> LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                    0 -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         item {
                             Card(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("حالة مساحة التخزين", style = MaterialTheme.typography.titleLarge)
+                                    Text("مساحة التخزين", style = MaterialTheme.typography.titleLarge)
                                     Text("المستخدم: ${Formatter.formatFileSize(this@MainActivity, used)}")
                                     Text("المتاح: ${Formatter.formatFileSize(this@MainActivity, stats.availableBytes)}")
-                                    LinearProgressIndicator(progress = { used.toFloat() / total.toFloat() },
-                                        modifier = Modifier.fillMaxWidth())
+                                    LinearProgressIndicator(progress = { used.toFloat() / total }, modifier = Modifier.fillMaxWidth())
                                 }
                             }
                         }
                         item {
                             Card(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text("الفحص والتنظيف", style = MaterialTheme.typography.titleLarge)
-                                    Text("افحص المجلدات المشتركة بحثاً عن ملفات مؤقتة معروفة. لن تُحذف ملفاتك أثناء الفحص.")
+                                    Text("فحص الملفات المؤقتة", style = MaterialTheme.typography.titleLarge)
+                                    Text("يفحص Griffin الملفات المؤقتة المعروفة في مساحة التخزين المشتركة. لا يحذف شيئاً أثناء الفحص.")
                                     Button(
                                         modifier = Modifier.fillMaxWidth(),
                                         enabled = !scanning,
@@ -135,27 +140,23 @@ class MainActivity : ComponentActivity() {
                                             else scope.launch {
                                                 scanning = true
                                                 scanDone = false
-                                                scanMessage = ""
+                                                selectedFiles = emptySet()
                                                 try {
                                                     scanItems = withContext(Dispatchers.IO) {
-                                                        SystemCleanerEngine().scan(storage,
-                                                            System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
+                                                        SystemCleanerEngine().scan(storage, System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000)
                                                     }
                                                     scanDone = true
-                                                    val bytes = scanItems.sumOf { it.sizeBytes }
-                                                    scanMessage = "اكتمل الفحص: ${scanItems.size} ملفاً مرشحاً، ${Formatter.formatFileSize(this@MainActivity, bytes)}."
+                                                    scanMessage = "اكتمل الفحص: ${scanItems.size} ملفاً مؤقتاً."
                                                 } catch (e: Exception) {
-                                                    scanMessage = "تعذر إكمال الفحص: ${e.localizedMessage ?: "خطأ غير معروف"}"
+                                                    scanMessage = "تعذر الفحص: ${e.localizedMessage ?: "خطأ غير معروف"}"
                                                 } finally { scanning = false }
                                             }
                                         }
-                                    ) { Text(if (scanning) "جارٍ الفحص…" else "فحص الملفات المؤقتة") }
+                                    ) { Text(if (scanning) "جارٍ الفحص…" else "ابدأ الفحص") }
                                     if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     if (scanMessage.isNotBlank()) Text(scanMessage)
-                                    if (scanDone && scanItems.isNotEmpty()) {
-                                        OutlinedButton(onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) {
-                                            Text("عرض نتائج الفحص")
-                                        }
+                                    if (scanDone) OutlinedButton(onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("عرض النتائج والملفات")
                                     }
                                 }
                             }
@@ -163,79 +164,88 @@ class MainActivity : ComponentActivity() {
                         item {
                             Card(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("تحسين آمن", style = MaterialTheme.typography.titleLarge)
-                                    Text("يمكن لـ Griffin تنظيف ذاكرته المؤقتة الخاصة فقط. لا يستطيع Android السماح للتطبيق بحذف ذاكرة التطبيقات الأخرى تلقائياً.")
-                                    Button(onClick = { showCleanConfirm = true }, modifier = Modifier.fillMaxWidth()) {
-                                        Text("تنظيف ذاكرة Griffin")
+                                    Text("إدارة التطبيقات", style = MaterialTheme.typography.titleLarge)
+                                    Text("يمكن فتح إعدادات أي تطبيق لمراجعة مساحة التخزين ومسح بياناته يدوياً بموافقتك.")
+                                    Button(onClick = { page = 1; installedApps = try {
+                                        @Suppress("DEPRECATION")
+                                        packageManager.getInstalledApplications(0).filter { it.packageName != packageName }
+                                    } catch (_: Exception) { emptyList() } }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("عرض التطبيقات المثبتة")
                                     }
-                                    if (cleanMessage.isNotBlank()) Text(cleanMessage)
                                 }
                             }
                         }
                         item {
-                            if (!accessGranted) {
-                                OutlinedCard(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("إذن الوصول إلى الملفات مطلوب للفحص")
-                                        Button(onClick = { requestStorageAccess() }) { Text("منح الإذن") }
-                                    }
+                            if (!accessGranted) OutlinedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("يلزم منح إذن الوصول إلى الملفات")
+                                    Button(onClick = { requestStorageAccess() }) { Text("فتح إعدادات الإذن") }
                                 }
                             }
                         }
                     }
-                    1 -> LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    1 -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item { Text("الأدوات", style = MaterialTheme.typography.headlineMedium) }
-                        item {
-                            OutlinedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("نتائج فحص الملفات المؤقتة", style = MaterialTheme.typography.titleMedium)
-                                    Text(if (scanDone) "${scanItems.size} ملفاً" else "لم يتم إجراء فحص بعد")
-                                    Text("لا يتم حذف أي ملف من هذه القائمة تلقائياً.")
+                        item { Text("نتائج الملفات المؤقتة", style = MaterialTheme.typography.titleMedium) }
+                        if (scanItems.isEmpty()) item { Text(if (scanDone) "لم يتم العثور على ملفات مؤقتة مطابقة." else "لم يتم إجراء فحص بعد.") }
+                        items(scanItems) { item ->
+                            val checked = selectedFiles.contains(item.file)
+                            Card(Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Checkbox(checked = checked, onCheckedChange = { on ->
+                                        selectedFiles = if (on) selectedFiles + item.file else selectedFiles - item.file
+                                    })
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.file.name, style = MaterialTheme.typography.bodyMedium)
+                                        Text(item.file.parent ?: "", style = MaterialTheme.typography.labelSmall)
+                                        Text(Formatter.formatFileSize(this@MainActivity, item.sizeBytes), style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
-                        items(scanItems.take(250)) { item ->
+                        if (scanItems.isNotEmpty()) item {
+                            Button(onClick = { showCleanConfirm = true }, enabled = selectedFiles.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                                Text("حذف الملفات المحددة (${selectedFiles.size})")
+                            }
+                        }
+                        item { Divider(); Text("التطبيقات المثبتة", style = MaterialTheme.typography.titleLarge) }
+                        if (installedApps.isEmpty()) item { Text("تعذر تحميل التطبيقات أو لا توجد نتائج.") }
+                        items(installedApps, key = { it.packageName }) { app ->
                             ListItem(
-                                headlineContent = { Text(item.file.name) },
-                                supportingContent = { Text(item.file.parent ?: "") },
-                                trailingContent = { Text(Formatter.formatFileSize(this@MainActivity, item.sizeBytes)) }
+                                headlineContent = { Text(packageManager.getApplicationLabel(app).toString()) },
+                                supportingContent = { Text(app.packageName) },
+                                trailingContent = { TextButton(onClick = { openAppStorageSettings(app.packageName) }) { Text("التخزين") } }
                             )
                             Divider()
                         }
-                        if (scanItems.size > 250) item { Text("يتم عرض أول 250 نتيجة فقط من أصل ${scanItems.size}.") }
+                        item {
+                            Text("من صفحة معلومات التطبيق في Android يمكنك اختيار التخزين ثم مسح البيانات أو ذاكرة التخزين المؤقت. لا يسمح Android للتطبيقات العادية بمسح بيانات التطبيقات الأخرى بصمت.")
+                        }
                     }
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                    else -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         item { Text("الإعدادات", style = MaterialTheme.typography.headlineMedium) }
                         item {
-                            Text("المظهر", style = MaterialTheme.typography.titleLarge)
-                            Text("اختر أحد المظاهر الأربعة.")
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("صلاحيات التخزين", style = MaterialTheme.typography.titleLarge)
+                                    Text(if (accessGranted) "إذن الوصول الواسع إلى الملفات: ممنوح" else "إذن الوصول الواسع إلى الملفات: غير ممنوح")
+                                    Button(onClick = { requestStorageAccess() }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("إدارة إذن الوصول إلى التخزين")
+                                    }
+                                    Text("Android 13+ يستخدم أيضاً أذونات الصور والفيديو والصوت عند الوصول الانتقائي. إذن إدارة كل الملفات هو إذن خاص يجب تفعيله يدوياً من إعدادات النظام.")
+                                }
+                            }
                         }
+                        item { Text("المظهر", style = MaterialTheme.typography.titleLarge) }
                         items(AppThemePreset.entries.toList()) { preset ->
-                            FilterChip(
-                                selected = theme == preset,
-                                onClick = { theme = preset },
-                                label = { Text(when (preset) {
+                            FilterChip(selected = theme == preset, onClick = { theme = preset }, label = {
+                                Text(when (preset) {
                                     AppThemePreset.EMERALD_LIGHT -> "Emerald"
                                     AppThemePreset.OCEAN_DARK -> "Ocean"
                                     AppThemePreset.AMBER_WARM -> "Amber"
                                     AppThemePreset.CRIMSON_CONTRAST -> "Crimson"
-                                }) }
-                            )
-                        }
-                        item {
-                            OutlinedButton(onClick = { requestStorageAccess() }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (accessGranted) "إدارة إذن الملفات" else "منح إذن الوصول للملفات")
-                            }
-                        }
-                        item {
-                            Text("الإصدار 1.0.0 • Griffin Cleaning App",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                })
+                            })
                         }
                     }
                 }
@@ -243,28 +253,24 @@ class MainActivity : ComponentActivity() {
             if (showCleanConfirm) {
                 AlertDialog(
                     onDismissRequest = { showCleanConfirm = false },
-                    title = { Text("تنظيف ذاكرة Griffin؟") },
-                    text = { Text("سيتم حذف الملفات المؤقتة الخاصة بهذا التطبيق فقط. لن تُحذف صورك أو مستنداتك أو ملفات التطبيقات الأخرى.") },
+                    title = { Text("تأكيد حذف الملفات") },
+                    text = { Text("سيتم حذف ${selectedFiles.size} ملفاً مؤقتاً حددتها بنفسك. لا يمكن التراجع عن الحذف.") },
                     confirmButton = {
                         TextButton(onClick = {
                             showCleanConfirm = false
                             scope.launch {
-                                val before = cacheBytes(cacheDir) + (externalCacheDir?.let { cacheBytes(it) } ?: 0L)
-                                withContext(Dispatchers.IO) {
-                                    cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-                                    externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
-                                }
-                                val after = cacheBytes(cacheDir) + (externalCacheDir?.let { cacheBytes(it) } ?: 0L)
-                                cleanMessage = "تم تنظيف ذاكرة Griffin وتحرير نحو ${Formatter.formatFileSize(this@MainActivity, (before - after).coerceAtLeast(0L))}."
+                                val targets = selectedFiles.toList()
+                                val deleted = withContext(Dispatchers.IO) { targets.count { it.isFile && it.delete() } }
+                                scanItems = scanItems.filterNot { selectedFiles.contains(it.file) }
+                                selectedFiles = emptySet()
+                                scanMessage = "تم حذف $deleted من الملفات المحددة."
+                                cleanMessage = scanMessage
                             }
-                        }) { Text("تنظيف") }
+                        }) { Text("حذف") }
                     },
                     dismissButton = { TextButton(onClick = { showCleanConfirm = false }) { Text("إلغاء") } }
                 )
             }
         }
     }
-
-    private fun cacheBytes(dir: File): Long =
-        if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }
