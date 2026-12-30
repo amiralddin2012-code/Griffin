@@ -67,7 +67,7 @@ class SystemCleanerEngine {
             val category=categories.entries.firstOrNull{ext in it.value}?.key
             val pathParts=path.split('/')
             val inCache=pathParts.any{it in cacheNames}
-            val tempName=file.name.startsWith(".") && (ext in tempExtensions || file.name.lowercase().contains("temp") || file.name.lowercase().contains("cache"))
+            val tempName=(file.name.startsWith(".") || file.name.startsWith("~$")) && (ext in tempExtensions || file.name.lowercase().contains("temp") || file.name.lowercase().contains("cache")) || file.name.startsWith("temp",true) || file.name.startsWith("tmp",true)
             val temp=(ext in tempExtensions || tempName) && (olderThan==0L || file.lastModified()<olderThan)
             val thumbnail=pathParts.any{it==".thumbnails" || it=="thumbnails"} || file.name.startsWith(".thumb",true) || file.name.startsWith("thumb_",true)
             val installer=ext in categories["تطبيقات APK"].orEmpty()
@@ -96,7 +96,7 @@ class SystemCleanerEngine {
                 val reason=when {
                     orphanApp -> "بقايا تطبيقات غير مثبتة"
                     thumbnail -> "صور مصغرة مخبأة"
-                    installer -> "ملف APK للتثبيت"
+                    installer -> "تطبيقات APK - ملف تثبيت"
                     temp -> "ملف مؤقت"
                     inCache -> "مخلفات ذاكرة مؤقتة للتطبيق"
                     mode==ScanMode.CHAT_APPS && path.contains("whatsapp")->"وسائط واتساب"
@@ -122,7 +122,7 @@ class SystemCleanerEngine {
             group.drop(1).forEach{results.add(ScanItem(it,it.length(),"صورة مكررة"))}
         }
         if(mode==ScanMode.EMPTY_DIRS || mode==ScanMode.CLEANUP) {
-            emptyDirs.forEach{results.add(ScanItem(it,0L,"مجلد فارغ"))}
+            emptyDirs.forEach{results.add(ScanItem(it,0L,"مجلدات فارغة"))}
         }
         onProgress(100)
         results.distinctBy{it.file.absolutePath}
