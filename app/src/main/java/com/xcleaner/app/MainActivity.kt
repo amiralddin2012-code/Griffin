@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun openUsageAccess()=startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
     private fun openBatterySettings() {
-        val actions=listOf(Settings.ACTION_POWER_USAGE_SUMMARY,"android.settings.BATTERY_SETTINGS",Settings.ACTION_SETTINGS)
+        val actions=listOf("android.intent.action.POWER_USAGE_SUMMARY","android.settings.BATTERY_SETTINGS",Settings.ACTION_SETTINGS)
         val target=actions.firstOrNull { action -> Intent(action).resolveActivity(packageManager)!=null }
         if(target==null) Toast.makeText(this,"تعذر فتح إعدادات البطارية على هذا الجهاز",Toast.LENGTH_LONG).show()
         else runCatching { startActivity(Intent(target)) }.onFailure {
