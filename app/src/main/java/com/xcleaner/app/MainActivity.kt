@@ -328,7 +328,7 @@ class MainActivity : ComponentActivity() {
                                 Card(Modifier.fillMaxWidth()){
                                     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                         Text(t("تشغيل Griffin في الخلفية","Background operation"),fontWeight=FontWeight.Bold)
-                                        Text(t("إعداد اختياري من Android للتحكم في نشاط التطبيق بالخلفية.","Optional Android app setting for background activity."))
+                                        Text(t("يفتح صفحة معلومات التطبيق في Android؛ فعّل السماح بنشاط الخلفية من إعدادات البطارية إذا كان جهازك يقيّد التطبيق.","Opens Android App info; enable background activity in Battery settings if your device restricts the app."))
                                         Button(onClick={openBackgroundSettings()},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات العمل بالخلفية","Open background settings"))}
                                         Text(if(batteryExemptState)t("استثناء البطارية مفعّل","Battery exemption enabled")else t("استثناء البطارية غير مفعّل؛ قد يتأخر الفحص المجدول","Battery exemption is off; scheduled scans may be delayed"))
                                         OutlinedButton(onClick={requestBatteryExemption()},modifier=Modifier.fillMaxWidth()){Text(t("السماح باستخدام البطارية دون قيود","Allow unrestricted battery use"))}
@@ -350,8 +350,8 @@ class MainActivity : ComponentActivity() {
                                 item{
                                     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)){
                                         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                                            Text(t("تم منح جميع الأذونات المعروضة","All listed access has been granted"),fontWeight=FontWeight.Bold)
-                                            Text(t("لا توجد طلبات معلّقة. ستظهر هذه العناصر مجدداً فقط إذا ألغيت الإذن من إعدادات Android.","No pending requests. These items will reappear only if you revoke access in Android Settings."))
+                                            Text(t("تم منح أذونات التخزين وإحصاءات الاستخدام","Storage and usage access granted"),fontWeight=FontWeight.Bold)
+                                            Text(t("لا توجد أذونات أساسية معلّقة. استثناء تحسين البطارية اختياري لكنه يساعد على تقليل تأخير الفحص المجدول.","No core access is pending. Battery optimization exemption is optional but helps reduce scheduled-scan delays."))
                                         }
                                     }
                                 }
