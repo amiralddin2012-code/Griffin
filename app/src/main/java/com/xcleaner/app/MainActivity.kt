@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import com.xcleaner.app.core.engine.SystemCleanerEngine
+import com.xcleaner.app.core.engine.ScanMode
 import com.xcleaner.app.core.model.AppThemePreset
 import com.xcleaner.app.core.model.ScanItem
 import com.xcleaner.app.ui.theme.GriffinTheme
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
         var theme by remember { mutableStateOf(AppThemePreset.OCEAN_DARK) }
         var page by remember { mutableIntStateOf(0) }
         var scanning by remember { mutableStateOf(false) }
+        var scanMode by remember { mutableStateOf(ScanMode.ALL) }
         var scanItems by remember { mutableStateOf<List<ScanItem>>(emptyList()) }
         var trashItems by remember { mutableStateOf<List<File>>(emptyList()) }
         var selected by remember { mutableStateOf<Set<File>>(emptySet()) }
@@ -89,11 +91,27 @@ class MainActivity : ComponentActivity() {
                         item {
                             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("البحث والفحص الشامل", style = MaterialTheme.typography.titleLarge)
-                                Text("صور وفيديو وصوت وموسيقى ومستندات وأرشيفات وتطبيقات وملفات مؤقتة.")
+                                Text("اختر نوع الفحص: شامل، وسائط، مستندات، تطبيقات، ملفات كبيرة، قديمة أو فارغة.")
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(scanMode == ScanMode.ALL, { scanMode = ScanMode.ALL }, { Text("شامل") })
+                                        FilterChip(scanMode == ScanMode.MEDIA, { scanMode = ScanMode.MEDIA }, { Text("وسائط") })
+                                        FilterChip(scanMode == ScanMode.DOCUMENTS, { scanMode = ScanMode.DOCUMENTS }, { Text("مستندات") })
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(scanMode == ScanMode.INSTALLERS, { scanMode = ScanMode.INSTALLERS }, { Text("ملفات APK") })
+                                        FilterChip(scanMode == ScanMode.LARGE, { scanMode = ScanMode.LARGE }, { Text("كبيرة +100MB") })
+                                        FilterChip(scanMode == ScanMode.OLD, { scanMode = ScanMode.OLD }, { Text("قديمة +180 يوم") })
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(scanMode == ScanMode.EMPTY, { scanMode = ScanMode.EMPTY }, { Text("فارغة") })
+                                        FilterChip(scanMode == ScanMode.TEMP, { scanMode = ScanMode.TEMP }, { Text("مؤقتة") })
+                                    }
+                                }
                                 Button(enabled = !scanning, modifier = Modifier.fillMaxWidth(), onClick = {
                                     if (!accessGranted) requestStorageAccess() else scope.launch {
                                         scanning = true; message = ""; selected = emptySet()
-                                        try { scanItems = engine.scan(root); message = "اكتمل الفحص: ${scanItems.size} ملفاً قابلاً للمراجعة." }
+                                        try { scanItems = engine.scan(root, mode = scanMode); message = "اكتمل الفحص: ${scanItems.size} ملفاً قابلاً للمراجعة." }
                                         catch (e: Exception) { message = "تعذر الفحص: ${e.localizedMessage}" }
                                         finally { scanning = false }
                                     }

@@ -1,13 +1,15 @@
 package com.xcleaner.app.core.engine
 
-import android.content.Context
 import com.xcleaner.app.core.model.ScanItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
-class SystemCleanerEngine(private val context: Context? = null) {
+enum class ScanMode { ALL, TEMP, MEDIA, DOCUMENTS, INSTALLERS, LARGE, OLD, EMPTY }
+
+class SystemCleanerEngine {
     private val categories = mapOf(
         "صور" to setOf("jpg","jpeg","png","gif","webp","bmp","heic","heif","tif","tiff","raw"),
         "فيديو" to setOf("mp4","mkv","mov","avi","webm","3gp","m4v","mpeg","mpg","ts"),
@@ -17,11 +19,15 @@ class SystemCleanerEngine(private val context: Context? = null) {
         "تطبيقات" to setOf("apk","apks","xapk")
     )
     private val temp = setOf("tmp","temp","log","bak","part","partial","crdownload")
+    private val mediaExtensions = categories["صور"].orEmpty() + categories["فيديو"].orEmpty() + categories["صوت وموسيقى"].orEmpty()
+    private val largeLimit = 100L * 1024L * 1024L
+    private val oldLimit = TimeUnit.DAYS.toMillis(180)
 
-    suspend fun scan(root: File, olderThan: Long = 0L): List<ScanItem> = withContext(Dispatchers.IO) {
+    suspend fun scan(root: File, olderThan: Long = 0L, mode: ScanMode = ScanMode.ALL): List<ScanItem> = withContext(Dispatchers.IO) {
         val excluded = setOf("Android", ".GriffinTrash", "LOST.DIR")
         val results = mutableListOf<ScanItem>()
         val queue = ArrayDeque<Pair<File, Int>>()
+        val cutoff = if (olderThan > 0L) olderThan else System.currentTimeMillis() - oldLimit
         queue.add(root to 0)
         while (queue.isNotEmpty() && results.size < 20000) {
             val (dir, depth) = queue.removeFirst()
@@ -30,17 +36,42 @@ class SystemCleanerEngine(private val context: Context? = null) {
                 if (file.name.startsWith(".") && file.isDirectory) continue
                 if (file.isDirectory) {
                     if (depth < 12 && file.name !in excluded) queue.add(file to depth + 1)
-                } else if (file.isFile && file.canRead()) {
-                    val ext = file.extension.lowercase()
-                    val category = categories.entries.firstOrNull { ext in it.value }?.key
-                    val reason = when {
-                        ext in temp && (olderThan == 0L || file.lastModified() < olderThan) -> "مؤقت"
-                        category != null -> category
-                        else -> null
-                    }
-                    if (reason != null) results.add(ScanItem(file, file.length(), reason))
-                    if (results.size >= 20000) break
+                    continue
                 }
+                if (!file.isFile || !file.canRead()) continue
+                val ext = file.extension.lowercase()
+                val category = categories.entries.firstOrNull { ext in it.value }?.key
+                val isTemp = ext in temp && (olderThan == 0L || file.lastModified() < olderThan)
+                val isMedia = ext in mediaExtensions
+                val isDocument = ext in categories["مستندات"].orEmpty() || ext in categories["أرشيفات"].orEmpty()
+                val isInstaller = ext in categories["تطبيقات"].orEmpty()
+                val isLarge = file.length() >= largeLimit
+                val isOld = file.lastModified() in 1 until cutoff
+                val isEmpty = file.length() == 0L
+                val matches = when (mode) {
+                    ScanMode.ALL -> isTemp || category != null
+                    ScanMode.TEMP -> isTemp
+                    ScanMode.MEDIA -> isMedia
+                    ScanMode.DOCUMENTS -> isDocument
+                    ScanMode.INSTALLERS -> isInstaller
+                    ScanMode.LARGE -> isLarge
+                    ScanMode.OLD -> isOld
+                    ScanMode.EMPTY -> isEmpty
+                }
+                if (matches) {
+                    val reason = when (mode) {
+                        ScanMode.TEMP -> "مؤقت"
+                        ScanMode.MEDIA -> category ?: "وسائط"
+                        ScanMode.DOCUMENTS -> category ?: "مستندات"
+                        ScanMode.INSTALLERS -> "تطبيقات"
+                        ScanMode.LARGE -> "ملفات كبيرة"
+                        ScanMode.OLD -> "ملفات قديمة"
+                        ScanMode.EMPTY -> "ملفات فارغة"
+                        ScanMode.ALL -> if (isTemp) "مؤقت" else category ?: "ملف"
+                    }
+                    results.add(ScanItem(file, file.length(), reason))
+                }
+                if (results.size >= 20000) break
             }
         }
         results
@@ -56,10 +87,7 @@ class SystemCleanerEngine(private val context: Context? = null) {
         val metadata = File(trash, id + ".path")
         try {
             metadata.writeText(file.absolutePath)
-            if (file.renameTo(destination)) true else {
-                metadata.delete()
-                false
-            }
+            if (file.renameTo(destination)) true else { metadata.delete(); false }
         } catch (_: Exception) { metadata.delete(); false }
     }
 
