@@ -152,12 +152,17 @@ class SystemCleanerEngine {
             val children=runCatching{dir.listFiles()?.toList().orEmpty()}.getOrDefault(emptyList())
             for(f in children){
                 if(f.isDirectory){
-                    val protected=f.name in setOf("Android","data","obb",".GriffinTrash","DCIM","Pictures","Movies","Music","Documents","Download")
+                    val relative=runCatching{f.relativeTo(root).path.replace(File.separatorChar,'/')}.getOrDefault(f.name)
+                    val protected=relative=="Android/data" || relative.startsWith("Android/data/") ||
+                        relative=="Android/obb" || relative.startsWith("Android/obb/") ||
+                        f.name in setOf(".GriffinTrash","DCIM","Pictures","Movies","Music","Documents","Download")
                     if(!protected && depth<18){q.add(f to depth+1);dirs.add(f)}
                 }
                 else if(f.isFile && f.lastModified()<cutoff){
                     val ext=f.extension.lowercase();val parent=f.parentFile?.name?.lowercase()
-                    val safeTemp=ext in setOf("tmp","temp","part","partial","crdownload","dmp")
+                    val safeTemp=ext in setOf("tmp","temp","part","partial","crdownload","dmp","swp","swo") ||
+                        f.name.startsWith("temp",true) || f.name.startsWith("tmp",true) ||
+                        (f.name.startsWith(".") && (f.name.contains("temp",true) || f.name.contains("cache",true)))
                     val safeThumb=parent in setOf(".thumbnails","thumbnails") && ext in setOf("jpg","jpeg","png","webp")
                     val safeCache=parent in setOf("cache","caches",".cache","temp","tmp","logs","code_cache","app_cache")
                     if((safeTemp||safeThumb||safeCache)&&runCatching{f.delete()}.getOrDefault(false))removed++
