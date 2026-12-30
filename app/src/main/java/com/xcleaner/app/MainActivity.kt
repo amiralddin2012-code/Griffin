@@ -6,12 +6,20 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.app.TimePickerDialog
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.ThumbnailUtils
+import android.util.Size
 import android.os.Environment
 import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -22,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import com.xcleaner.app.core.engine.SystemCleanerEngine
 import com.xcleaner.app.core.engine.ScanMode
+import com.xcleaner.app.core.engine.AutomaticCleanup
 import com.xcleaner.app.core.model.AppThemePreset
 import com.xcleaner.app.core.model.ScanItem
 import com.xcleaner.app.ui.theme.GriffinTheme
@@ -152,6 +161,7 @@ class MainActivity : ComponentActivity() {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(selected.contains(item.file), { on -> selected = if (on) selected + item.file else selected - item.file })
                                 Column(Modifier.weight(1f)) {
+                                    MediaThumbnail(item.file)
                                     Text(item.file.name, maxLines = 1)
                                     Text("${item.reason} • ${Formatter.formatFileSize(this@MainActivity, item.sizeBytes)}", style = MaterialTheme.typography.labelSmall)
                                     Text(item.file.parent ?: "", maxLines = 1, style = MaterialTheme.typography.labelSmall)
@@ -182,6 +192,16 @@ class MainActivity : ComponentActivity() {
                         item { OutlinedButton(onClick = { requestUsageAccess() }, modifier = Modifier.fillMaxWidth()) { Text("فتح إعدادات صلاحية بيانات الاستخدام") } }
                         item { Text("المظهر", style = MaterialTheme.typography.titleLarge) }
                         items(AppThemePreset.entries.toList()) { p -> FilterChip(theme == p, { theme = p }, { Text(p.name) }) }
+                        item { Divider(); Text("التنظيف المجدول", style = MaterialTheme.typography.titleLarge) }
+                        item { Text("ينظف Griffin الملفات المؤقتة القديمة التي يمكن الوصول إليها فقط. لا يحذف صورك أو محادثاتك أو بيانات التطبيقات الخاصة تلقائياً.") }
+                        item { Button(onClick = { TimePickerDialog(this@MainActivity, { _, h, m -> AutomaticCleanup.schedule(this@MainActivity,h,m); message = "تم ضبط التنظيف اليومي على %02d:%02d".format(h,m) }, 3, 0, true).show() }, modifier = Modifier.fillMaxWidth()) { Text("تحديد وقت التنظيف اليومي") } }
+                        item { OutlinedButton(onClick = { AutomaticCleanup.cancel(this@MainActivity); message = "تم إلغاء الجدولة" }, modifier = Modifier.fillMaxWidth()) { Text("إلغاء التنظيف المجدول") } }
+                        item { Text(message) }
+                        item { Divider(); Text("تنظيف بيانات التطبيقات", style = MaterialTheme.typography.titleLarge) }
+                        item { Text("أندرويد لا يسمح بمسح بيانات التطبيقات الأخرى بصمت. افتح صفحة التطبيق لمسح ذاكرة التخزين المؤقت أو البيانات يدوياً.") }
+                        item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.whatsapp"))) }, modifier = Modifier.fillMaxWidth()) { Text("إدارة مساحة واتساب") } }
+                        item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:org.telegram.messenger"))) }, modifier = Modifier.fillMaxWidth()) { Text("إدارة مساحة تلجرام") } }
+                        item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) { Text("إدارة جميع التطبيقات") } }
                         item { Divider(); Text("حول Griffin", style = MaterialTheme.typography.titleLarge) }
                         item { OutlinedButton(onClick = { openExternal("market://details?id=$packageName") }, modifier = Modifier.fillMaxWidth()) { Text("👍 أعجبني التطبيق") } }
                         item { OutlinedButton(onClick = { shareApp() }, modifier = Modifier.fillMaxWidth()) { Text("مشاركة التطبيق") } }
