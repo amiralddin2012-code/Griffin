@@ -15,18 +15,10 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        // Griffin is distributed for 64-bit ARM Android devices only.
+        // Single universal Griffin APK for 64-bit ARM devices.
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
-    }
-
-    flavorDimensions += "brand"
-    productFlavors {
-        create("emerald") { dimension = "brand"; applicationIdSuffix = ".emerald" }
-        create("ocean") { dimension = "brand" }
-        create("amber") { dimension = "brand"; applicationIdSuffix = ".amber" }
-        create("crimson") { dimension = "brand"; applicationIdSuffix = ".crimson" }
     }
 
     buildFeatures {

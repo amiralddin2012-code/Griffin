@@ -12,8 +12,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # This repository uses SHA-256 Git object IDs. Configure Git before
-      # actions/checkout initializes its local repository.
       - name: Configure Git SHA-256 object format
         run: git config --global init.defaultObjectFormat sha256
 
@@ -38,14 +36,18 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build all Griffin variants
-        run: gradle --no-daemon assembleEmeraldDebug assembleOceanDebug assembleAmberDebug assembleCrimsonDebug
+      - name: Build single Griffin APK
+        run: gradle --no-daemon assembleDebug
 
-      - name: Upload APK files
-        if: success()
+      - name: Verify single APK output
+        run: |
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          find app/build/outputs/apk -type f -name '*.apk' -print
+
+      - name: Upload single Griffin APK
         uses: actions/upload-artifact@v4
         with:
-          name: griffin-debug-apks
-          path: app/build/outputs/apk/**/*.apk
-          if-no-files-found: warn
-          retention-days: 14
+          name: Griffin-Android-9-to-16-ARM64
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
