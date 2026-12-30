@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity() {
                             item{Text(t("ترتيب تقديري حسب وقت الاستخدام خلال آخر 24 ساعة، وليس قياساً مباشراً لاستهلاك البطارية. لقراءة الاستهلاك الفعلي افتح صفحة بطارية النظام.","Estimated ranking by foreground usage in the last 24 hours, not direct battery measurements. Use Android Battery settings for actual battery usage."),style=MaterialTheme.typography.bodySmall)}
                             item{if(!usageAccessGranted())Button(onClick={openUsageAccess()}){Text(t("منح صلاحية إحصاءات الاستخدام","Grant usage access"))}}
                             items(usage,key={it.packageName}){u->ListItem(headlineContent={Text(runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(u.packageName,0)).toString()}.getOrDefault(u.packageName))},supportingContent={Text(u.packageName)},trailingContent={Text((u.totalTimeInForeground/60000).toString()+" min")})}
-                            item{Button(onClick={startActivity(Intent(Settings.ACTION_BATTERY_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
+                            item{Button(onClick={startActivity(Intent("android.settings.BATTERY_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
                         }
                         4->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp)){
                             item{Text(t("التطبيقات المثبتة","Installed apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
