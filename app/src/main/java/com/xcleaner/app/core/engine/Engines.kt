@@ -131,7 +131,10 @@ class SystemCleanerEngine {
             val (dir,depth)=q.removeFirst()
             val children=runCatching{dir.listFiles()?.toList().orEmpty()}.getOrDefault(emptyList())
             for(f in children){
-                if(f.isDirectory){if(f.name !in setOf("Android","data","obb",".GriffinTrash")&&depth<18)q.add(f to depth+1);dirs.add(f)}
+                if(f.isDirectory){
+                    val protected=f.name in setOf("Android","data","obb",".GriffinTrash","DCIM","Pictures","Movies","Music","Documents","Download")
+                    if(!protected && depth<18){q.add(f to depth+1);dirs.add(f)}
+                }
                 else if(f.isFile && f.lastModified()<cutoff){
                     val ext=f.extension.lowercase();val parent=f.parentFile?.name?.lowercase()
                     val safeTemp=ext in setOf("tmp","temp","part","partial","crdownload","dmp")
