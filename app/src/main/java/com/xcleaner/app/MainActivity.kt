@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.text.format.Formatter
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -42,13 +43,27 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var accessGranted by mutableStateOf(false)
+    private var usageAccessState by mutableStateOf(false)
     private fun hasStorageAccess(): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
             (Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
 
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); accessGranted=hasStorageAccess(); setContent { GriffinApp() } }
-    override fun onResume() { super.onResume(); accessGranted=hasStorageAccess() }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        accessGranted=hasStorageAccess()
+        usageAccessState=usageAccessGranted()
+        setContent { GriffinApp() }
+    }
+    override fun onResume() {
+        super.onResume()
+        val storageNow=hasStorageAccess()
+        val usageNow=usageAccessGranted()
+        if(storageNow && !accessGranted) Toast.makeText(this,"تم منح صلاحية الوصول إلى الملفات بنجاح",Toast.LENGTH_SHORT).show()
+        if(usageNow && !usageAccessState) Toast.makeText(this,"تم منح صلاحية إحصاءات الاستخدام بنجاح",Toast.LENGTH_SHORT).show()
+        accessGranted=storageNow
+        usageAccessState=usageNow
+    }
 
     private fun requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -165,8 +180,7 @@ class MainActivity : ComponentActivity() {
                                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                         Text(t("الأذونات المطلوبة","Required permissions"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
                                         Text(if(accessGranted)t("الوصول إلى الملفات: مفعّل","File access: granted")else t("الوصول إلى الملفات: مطلوب لبدء الفحص وإدارة الملفات","File access: needed for scanning and file management"))
-                                        Button(onClick={requestStorageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("منح / إدارة صلاحية الملفات","Grant / manage file access"))}
-                                        OutlinedButton(onClick={openUsageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("صلاحية إحصاءات استخدام التطبيقات","App usage statistics access"))}
+                                        Button(onClick={page=6},modifier=Modifier.fillMaxWidth()){Text(t("عرض جميع الأذونات وإدارتها","View and manage all permissions"))}
                                         Text(t("تُمنح صلاحية الوصول الواسع من إعدادات Android بقرارك. لا يمكن للتطبيق الوصول إلى مجلدات Android/data الخاصة أو فرض صلاحيات مدير مطلقة.","Broad file access is granted by you in Android Settings. Android/data private app folders and unrestricted administrator privileges are unavailable to ordinary apps."),style=MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -251,13 +265,52 @@ class MainActivity : ComponentActivity() {
                             item{Button(onClick={donate()},modifier=Modifier.fillMaxWidth()){Text(t("تبرع لنا ❤️","Donate ❤️"))}}
                             item{OutlinedButton(onClick={shareApp()},modifier=Modifier.fillMaxWidth()){Text(t("مشاركة التطبيق","Share app"))}}
                             item{OutlinedButton(onClick={startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Griffin%20Support")))},modifier=Modifier.fillMaxWidth()){Text(t("اتصل بنا","Contact us"))}}
-                            item{OutlinedButton(onClick={openUsageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("إذن إحصاءات الاستخدام","Usage statistics permission"))}}
+                            item{Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){Text(t("الأذونات والصلاحيات","Permissions and access"),fontWeight=FontWeight.Bold);Text(t("راجع الأذونات المطلوبة وحالتها. الأذونات الممنوحة تختفي من قائمة الطلبات.","Review required access and its status. Granted permissions disappear from the pending requests list."));Button(onClick={page=6},modifier=Modifier.fillMaxWidth()){Text(t("إدارة الأذونات","Manage permissions"))}}}}
                             item{Divider();Text(t("التنظيف التلقائي المجدول","Scheduled automatic cleanup"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)}
                             item{Text(t("يشغّل تنظيفاً آمناً للملفات المؤقتة ومخلفات cache القديمة ومصغرات التخزين المؤقت فقط.","Runs safe cleanup for old temporary files, cache leftovers and thumbnail cache only."),style=MaterialTheme.typography.bodySmall)}
                             item{Button(onClick={
                                 TimePickerDialog(this@MainActivity,{_,hour,minute->AutomaticCleanup.schedule(this@MainActivity,hour,minute);message=t("تم ضبط التنظيف اليومي.","Daily cleanup scheduled.")},3,0,true).show()
                             },modifier=Modifier.fillMaxWidth()){Text(t("تحديد وقت التنظيف اليومي","Set daily cleanup time"))}}
                             item{OutlinedButton(onClick={AutomaticCleanup.cancel(this@MainActivity);message=t("تم إلغاء الجدولة.","Schedule cancelled.")},modifier=Modifier.fillMaxWidth()){Text(t("إلغاء التنظيف المجدول","Cancel scheduled cleanup"))}}
+                        }
+                        6->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            item{Text(t("الأذونات والصلاحيات","Permissions and access"),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)}
+                            item{Text(t("امنح الأذونات التي تحتاجها للميزات التي تريد استخدامها. يمكنك رفض الأذونات الاختيارية دون تعطيل تنظيف الملفات الأساسي.","Grant only the access needed for the features you want. Optional access can be denied without disabling core file cleanup."),style=MaterialTheme.typography.bodyMedium)}
+                            if(!accessGranted){
+                                item{
+                                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){
+                                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                            Text(t("الوصول إلى الملفات والتخزين","Files and storage access"),fontWeight=FontWeight.Bold)
+                                            Text(t("مطلوب لفحص الملفات المشتركة وتصنيفها ونقل الملفات إلى سلة Griffin أو حذفها بعد تأكيدك. على Android 11 فأحدث ستفتح صفحة وصول جميع الملفات في إعدادات النظام.","Required to scan and classify shared files, move items to Griffin Trash, or delete them after confirmation. On Android 11 and later, Android Settings will open for All files access."))
+                                            Button(onClick={requestStorageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("سماح بالوصول إلى الملفات","Allow file access"))}
+                                        }
+                                    }
+                                }
+                            }
+                            if(!usageAccessGranted()){
+                                item{
+                                    Card(Modifier.fillMaxWidth()){
+                                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                            Text(t("إحصاءات استخدام التطبيقات — اختياري","App usage statistics — optional"),fontWeight=FontWeight.Bold)
+                                            Text(t("يسمح بعرض وقت استخدام التطبيقات خلال آخر 24 ساعة. لا يقيس استهلاك البطارية الفعلي، ويمكنك استخدام بقية ميزات Griffin بدونه.","Allows Griffin to show app foreground usage over the last 24 hours. It does not measure actual battery drain. Other Griffin features work without it."))
+                                            Button(onClick={openUsageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("سماح بإحصاءات الاستخدام","Allow usage access"))}
+                                        }
+                                    }
+                                }
+                            }
+                            if(accessGranted && usageAccessGranted()){
+                                item{
+                                    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)){
+                                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                            Text(t("تم منح جميع الأذونات المعروضة","All listed access has been granted"),fontWeight=FontWeight.Bold)
+                                            Text(t("لا توجد طلبات معلّقة. ستظهر هذه العناصر مجدداً فقط إذا ألغيت الإذن من إعدادات Android.","No pending requests. These items will reappear only if you revoke access in Android Settings."))
+                                        }
+                                    }
+                                }
+                            } else {
+                                item{Text(t("بعد الموافقة، ارجع إلى Griffin؛ سيحدّث التطبيق الحالة تلقائياً ويعرض إشعار تأكيد.","After approving access, return to Griffin. Permission status refreshes automatically and a confirmation toast appears."),style=MaterialTheme.typography.bodySmall)}
+                            }
+                            item{OutlinedButton(onClick={page=2},modifier=Modifier.fillMaxWidth()){Text(t("العودة إلى الإعدادات","Back to settings"))}}
                         }
                         3->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             item{Text(t("التطبيقات الأكثر استخداماً","Most-used apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
@@ -333,7 +386,8 @@ class MainActivity : ComponentActivity() {
                     text = {
                         Text(
                             t("سيتم تطبيق العملية على ", "Apply this action to ") + selected.size +
-                                t(" ملفاً. راجع اختيارك قبل المتابعة.", " files. Review your selection before continuing.")
+                                t(" ملفاً. راجع اختيارك قبل المتابعة.\n", " files. Review your selection before continuing.\n") +
+                                if (permanent) t("تحذير: الحذف نهائي ولا يمكن استعادة الملفات بعد تنفيذه.", "Warning: permanent deletion cannot be undone.") else t("يمكنك استعادة الملفات لاحقاً من سلة Griffin.", "You can restore these files later from Griffin Trash.")
                         )
                     },
                     confirmButton = {
