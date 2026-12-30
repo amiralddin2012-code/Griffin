@@ -1,6 +1,7 @@
 package com.xcleaner.app
 
 import android.Manifest
+import android.app.TimePickerDialog
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
 import android.content.Intent
@@ -29,6 +30,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import com.xcleaner.app.core.engine.AutomaticCleanup
 import com.xcleaner.app.core.engine.ScanMode
 import com.xcleaner.app.core.engine.SystemCleanerEngine
 import com.xcleaner.app.core.model.AppThemePreset
@@ -104,7 +106,7 @@ class MainActivity : ComponentActivity() {
         val stats=remember(page,accessGranted){android.os.StatFs(root.path)}
         val total=stats.totalBytes.coerceAtLeast(1L)
         val used=(total-stats.availableBytes).coerceAtLeast(0L)
-        val categories=listOf("الكل","مؤقت","مخلفات","صور","فيديو","صوت","مستندات","أرشيفات","تطبيقات APK")
+        val categories=listOf("الكل","مؤقت","مخلفات","صور","فيديو","صوت","مستندات","أرشيفات","تطبيقات APK","ملفات أخرى")
         val filtered=results.filter{filter=="الكل" || it.reason.contains(filter,true)}
 
         fun runScan(mode:ScanMode) {
@@ -216,7 +218,7 @@ class MainActivity : ComponentActivity() {
                             item{
                                 Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
                                     categories.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                        row.forEach{cat->FilterChip(selected=filter==cat,onClick={filter=cat},label={Text(if(ar)cat else when(cat){"الكل"->"All";"مؤقت"->"Temp";"مخلفات"->"Cache";"صور"->"Images";"فيديو"->"Video";"صوت"->"Audio";"مستندات"->"Docs";"أرشيفات"->"Archives";else->"APK"})})}
+                                        row.forEach{cat->FilterChip(selected=filter==cat,onClick={filter=cat},label={Text(if(ar)cat else when(cat){"الكل"->"All";"مؤقت"->"Temp";"مخلفات"->"Cache";"صور"->"Images";"فيديو"->"Video";"صوت"->"Audio";"مستندات"->"Docs";"أرشيفات"->"Archives";"تطبيقات APK"->"APK";else->"Other files"})})}
                                     }}
                                 }
                             }
@@ -250,13 +252,19 @@ class MainActivity : ComponentActivity() {
                             item{OutlinedButton(onClick={shareApp()},modifier=Modifier.fillMaxWidth()){Text(t("مشاركة التطبيق","Share app"))}}
                             item{OutlinedButton(onClick={startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Griffin%20Support")))},modifier=Modifier.fillMaxWidth()){Text(t("اتصل بنا","Contact us"))}}
                             item{OutlinedButton(onClick={openUsageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("إذن إحصاءات الاستخدام","Usage statistics permission"))}}
+                            item{Divider();Text(t("التنظيف التلقائي المجدول","Scheduled automatic cleanup"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)}
+                            item{Text(t("يشغّل تنظيفاً آمناً للملفات المؤقتة ومخلفات cache القديمة ومصغرات التخزين المؤقت فقط.","Runs safe cleanup for old temporary files, cache leftovers and thumbnail cache only."),style=MaterialTheme.typography.bodySmall)}
+                            item{Button(onClick={
+                                TimePickerDialog(this@MainActivity,{_,hour,minute->AutomaticCleanup.schedule(this@MainActivity,hour,minute);message=t("تم ضبط التنظيف اليومي.","Daily cleanup scheduled.")},3,0,true).show()
+                            },modifier=Modifier.fillMaxWidth()){Text(t("تحديد وقت التنظيف اليومي","Set daily cleanup time"))}}
+                            item{OutlinedButton(onClick={AutomaticCleanup.cancel(this@MainActivity);message=t("تم إلغاء الجدولة.","Schedule cancelled.")},modifier=Modifier.fillMaxWidth()){Text(t("إلغاء التنظيف المجدول","Cancel scheduled cleanup"))}}
                         }
                         3->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             item{Text(t("التطبيقات الأكثر استخداماً","Most-used apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
                             item{Text(t("ترتيب تقديري حسب وقت الاستخدام خلال آخر 24 ساعة، وليس قياساً مباشراً لاستهلاك البطارية. لقراءة الاستهلاك الفعلي افتح صفحة بطارية النظام.","Estimated ranking by foreground usage in the last 24 hours, not direct battery measurements. Use Android Battery settings for actual battery usage."),style=MaterialTheme.typography.bodySmall)}
                             item{if(!usageAccessGranted())Button(onClick={openUsageAccess()}){Text(t("منح صلاحية إحصاءات الاستخدام","Grant usage access"))}}
                             items(usage,key={it.packageName}){u->ListItem(headlineContent={Text(runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(u.packageName,0)).toString()}.getOrDefault(u.packageName))},supportingContent={Text(u.packageName)},trailingContent={Text((u.totalTimeInForeground/60000).toString()+" min")})}
-                            item{Button(onClick={startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
+                            item{Button(onClick={startActivity(Intent(Settings.ACTION_BATTERY_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
                         }
                         4->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp)){
                             item{Text(t("التطبيقات المثبتة","Installed apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}

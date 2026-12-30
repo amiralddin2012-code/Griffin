@@ -62,7 +62,7 @@ class SystemCleanerEngine {
                 val risky=doubleExt || (ext in setOf("dex","jar","sh","so","js","apk","xapk") && file.name.contains("payload",true))
                 val match=when(mode) {
                     ScanMode.CLEANUP -> temp || inCache || thumbnail
-                    ScanMode.FILES -> category!=null
+                    ScanMode.FILES -> true
                     ScanMode.TEMP -> temp
                     ScanMode.UNIMPORTANT -> inCache || thumbnail
                     ScanMode.MEDIA -> media
@@ -84,7 +84,7 @@ class SystemCleanerEngine {
                         mode==ScanMode.CHAT_APPS && path.contains("whatsapp")->"وسائط واتساب"
                         mode==ScanMode.CHAT_APPS && path.contains("telegram")->"وسائط تلجرام"
                         mode==ScanMode.RISKY->"مؤشر خطورة للمراجعة"
-                        else->category ?: "ملف"
+                        else->category ?: "ملفات أخرى"
                     }
                     results.add(ScanItem(file,file.length(),reason))
                 }
