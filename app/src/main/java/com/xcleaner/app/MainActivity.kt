@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
             (Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); accessGranted = hasStorageAccess(); setContent { GriffinApp() } }
     override fun onResume() { super.onResume(); accessGranted = hasStorageAccess() }
+    private fun requestUsageAccess() { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
     private fun requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= 30) {
             try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) }
@@ -176,7 +177,9 @@ class MainActivity : ComponentActivity() {
                     else -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item { Text("الإعدادات", style = MaterialTheme.typography.headlineMedium) }
                         item { Text(if (accessGranted) "إذن إدارة الملفات: مفعّل" else "إذن إدارة الملفات: غير مفعّل") }
-                        item { Button(onClick = { requestStorageAccess() }, modifier = Modifier.fillMaxWidth()) { Text("إدارة صلاحيات التخزين") } }
+                        item { Button(onClick = { requestStorageAccess() }, modifier = Modifier.fillMaxWidth()) { Text("إدارة صلاحيات التخزين والوصول للملفات") } }
+                        item { Text("صلاحية بيانات الاستخدام اختيارية وتُمنح من إعدادات أندرويد، ولا تمنح Griffin صلاحيات مدير مطلقة.") }
+                        item { OutlinedButton(onClick = { requestUsageAccess() }, modifier = Modifier.fillMaxWidth()) { Text("فتح إعدادات صلاحية بيانات الاستخدام") } }
                         item { Text("المظهر", style = MaterialTheme.typography.titleLarge) }
                         items(AppThemePreset.entries.toList()) { p -> FilterChip(theme == p, { theme = p }, { Text(p.name) }) }
                         item { Divider(); Text("حول Griffin", style = MaterialTheme.typography.titleLarge) }
