@@ -398,7 +398,6 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-remove obsolete immediate cleanup dialog            if (uninstallTarget!=null) {
                 val target=uninstallTarget!!
                 AlertDialog(
                     onDismissRequest={uninstallTarget=null},
