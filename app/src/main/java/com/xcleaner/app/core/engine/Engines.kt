@@ -35,8 +35,9 @@ class SystemCleanerEngine {
             queue.add(root to 0)
             while(queue.isNotEmpty() && all.size < 100000) {
                 val (dir,depth)=queue.removeFirst()
-                val children=try{dir.listFiles()?.toList().orEmpty()}catch(_:SecurityException){emptyList()}
-                if(dir!=root && children.isEmpty()) emptyDirs.add(dir)
+                val rawChildren=try{dir.listFiles()}catch(_:SecurityException){null}
+                val children=rawChildren?.toList().orEmpty()
+                if(dir!=root && rawChildren!=null && rawChildren.isEmpty()) emptyDirs.add(dir)
                 for(f in children) {
                     if(f.isDirectory) {
                         val rel=runCatching{f.relativeTo(root).path}.getOrDefault(f.name)
@@ -117,7 +118,7 @@ class SystemCleanerEngine {
     suspend fun moveToTrash(root:File,file:File)=withContext(Dispatchers.IO){
         val safeRoot=runCatching{root.canonicalPath}.getOrDefault(root.absolutePath)
         val safeFile=runCatching{file.canonicalPath}.getOrDefault(file.absolutePath)
-        if(!file.exists() || !file.isFile || !safeFile.startsWith(safeRoot+File.separator))return@withContext false
+        if(!file.exists() || !(file.isFile || (file.isDirectory && file.list()?.isEmpty()==true)) || !safeFile.startsWith(safeRoot+File.separator))return@withContext false
         val trash=trashRoot(root);val id=UUID.randomUUID().toString()
         val destination=File(trash,id+"_"+file.name);val metadata=File(trash,id+".path")
         try{metadata.writeText(file.absolutePath);if(file.renameTo(destination))true else{metadata.delete();false}}catch(_:Exception){metadata.delete();false}
@@ -135,14 +136,15 @@ class SystemCleanerEngine {
                     val ext=f.extension.lowercase();val parent=f.parentFile?.name?.lowercase()
                     val safeTemp=ext in setOf("tmp","temp","part","partial","crdownload","dmp")
                     val safeThumb=parent in setOf(".thumbnails","thumbnails") && ext in setOf("jpg","jpeg","png","webp")
-                    if((safeTemp||safeThumb)&&runCatching{f.delete()}.getOrDefault(false))removed++
+                    val safeCache=parent in setOf("cache","caches","temp","tmp","logs")
+                    if((safeTemp||safeThumb||safeCache)&&runCatching{f.delete()}.getOrDefault(false))removed++
                 }
             }
         }
         dirs.sortedByDescending{it.path.length}.forEach{d->if(d.exists()&&d.list()?.isEmpty()==true)runCatching{d.delete()}}
         removed
     }
-    suspend fun listTrash(root:File)=withContext(Dispatchers.IO){trashRoot(root).listFiles()?.filter{it.isFile&&!it.extension.equals("path",true)}?.sortedByDescending{it.lastModified()}.orEmpty()}
+    suspend fun listTrash(root:File)=withContext(Dispatchers.IO){trashRoot(root).listFiles()?.filter{it.exists()&&!it.extension.equals("path",true)}?.sortedByDescending{it.lastModified()}.orEmpty()}
     suspend fun restoreFromTrash(root:File,trashed:File)=withContext(Dispatchers.IO){
         val id=trashed.name.substringBefore("_");val metadata=File(trashRoot(root),id+".path")
         if(!metadata.exists())return@withContext false
