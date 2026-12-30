@@ -1,143 +1,156 @@
 package com.xcleaner.app.core.engine
 
+import android.graphics.BitmapFactory
 import com.xcleaner.app.core.model.ScanItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-enum class ScanMode { ALL, TEMP, UNIMPORTANT, MEDIA, DOCUMENTS, INSTALLERS, LARGE, OLD, EMPTY, CHAT_APPS, RISKY }
+enum class ScanMode { CLEANUP, FILES, TEMP, UNIMPORTANT, MEDIA, DOCUMENTS, INSTALLERS, LARGE, OLD, EMPTY, EMPTY_DIRS, THUMBNAILS, DUPLICATES, LOW_QUALITY, CHAT_APPS, RISKY }
 
 class SystemCleanerEngine {
     private val categories = mapOf(
         "صور" to setOf("jpg","jpeg","png","gif","webp","bmp","heic","heif","tif","tiff","raw"),
         "فيديو" to setOf("mp4","mkv","mov","avi","webm","3gp","m4v","mpeg","mpg","ts"),
-        "صوت وموسيقى" to setOf("mp3","m4a","aac","wav","flac","ogg","opus","wma","amr","mid","midi"),
+        "صوت" to setOf("mp3","m4a","aac","wav","flac","ogg","opus","wma","amr","mid","midi"),
         "مستندات" to setOf("pdf","doc","docx","xls","xlsx","ppt","pptx","txt","rtf","odt","csv"),
         "أرشيفات" to setOf("zip","rar","7z","tar","gz","bz2"),
-        "تطبيقات" to setOf("apk","apks","xapk")
+        "تطبيقات APK" to setOf("apk","apks","xapk")
     )
-    private val tempExtensions = setOf("tmp","temp","log","bak","part","partial","crdownload","cache","old")
-    private val mediaExtensions = categories["صور"].orEmpty() + categories["فيديو"].orEmpty() + categories["صوت وموسيقى"].orEmpty()
-    private val cacheFolderNames = setOf("cache", "caches", "temp", "tmp", "thumbnails", ".thumbnails", "logs")
+    private val tempExtensions = setOf("tmp","temp","log","bak","part","partial","crdownload","cache","old","dmp")
+    private val mediaExtensions = categories["صور"].orEmpty() + categories["فيديو"].orEmpty() + categories["صوت"].orEmpty()
+    private val cacheNames = setOf("cache","caches","temp","tmp","thumbnails",".thumbnails","logs")
     private val largeLimit = 100L * 1024L * 1024L
+    private val excluded = setOf("Android/data","Android/obb",".GriffinTrash")
 
-    suspend fun scan(root: File, olderThan: Long = 0L, mode: ScanMode = ScanMode.ALL): List<ScanItem> =
+    suspend fun scan(root: File, olderThan: Long = 0L, mode: ScanMode = ScanMode.FILES, onProgress: (Int) -> Unit = {}): List<ScanItem> =
         withContext(Dispatchers.IO) {
-            val results = mutableListOf<ScanItem>()
-            val queue = ArrayDeque<Pair<File, Int>>()
-            val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(180)
-            val rootPath = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
+            val all = mutableListOf<File>()
+            val emptyDirs = mutableListOf<File>()
+            val queue = ArrayDeque<Pair<File,Int>>()
             queue.add(root to 0)
-
-            while (queue.isNotEmpty() && results.size < 20000) {
-                val (dir, depth) = queue.removeFirst()
-                val children = try { dir.listFiles()?.toList().orEmpty() } catch (_: SecurityException) { emptyList() }
-                for (file in children) {
-                    if (file.isDirectory) {
-                        if (depth < 14 && file.name !in setOf("data", "obb", ".GriffinTrash", "LOST.DIR")) {
-                            queue.add(file to depth + 1)
-                        }
-                        continue
-                    }
-                    if (!file.isFile || !file.canRead()) continue
-                    val ext = file.extension.lowercase()
-                    val path = file.absolutePath.lowercase()
-                    val cat = categories.entries.firstOrNull { ext in it.value }?.key
-                    val isTempExtension = ext in tempExtensions && (olderThan == 0L || file.lastModified() < olderThan)
-                    val inCacheFolder = file.parentFile?.name?.lowercase() in cacheFolderNames
-                    val isUnimportant = isTempExtension || inCacheFolder
-                    val isMedia = ext in mediaExtensions
-                    val chat = (path.contains("/whatsapp/") || path.contains("/telegram/")) && isMedia
-                    val doubleExtension = file.name.matches(
-                        Regex("(?i).+\\.(jpg|jpeg|png|pdf|mp4|mp3)\\.(apk|dex|jar|sh|js|exe)")
-                    )
-                    val risky = doubleExtension ||
-                        (ext in setOf("dex","jar","sh","so","js","apk","xapk") &&
-                            (file.name.startsWith(".") || file.length() == 0L || file.name.contains("payload", true)))
-
-                    val match = when (mode) {
-                        ScanMode.ALL -> isUnimportant || cat != null
-                        ScanMode.TEMP -> isTempExtension
-                        ScanMode.UNIMPORTANT -> isUnimportant
-                        ScanMode.MEDIA -> isMedia
-                        ScanMode.DOCUMENTS -> ext in categories["مستندات"].orEmpty() || ext in categories["أرشيفات"].orEmpty()
-                        ScanMode.INSTALLERS -> ext in categories["تطبيقات"].orEmpty()
-                        ScanMode.LARGE -> file.length() >= largeLimit
-                        ScanMode.OLD -> file.lastModified() in 1 until cutoff
-                        ScanMode.EMPTY -> file.length() == 0L
-                        ScanMode.CHAT_APPS -> chat
-                        ScanMode.RISKY -> risky
-                    }
-
-                    if (match) {
-                        val reason = when {
-                            isTempExtension -> "مؤقت"
-                            inCacheFolder -> "غير مهم محتمل"
-                            mode == ScanMode.CHAT_APPS && path.contains("whatsapp") -> "وسائط واتساب"
-                            mode == ScanMode.CHAT_APPS && path.contains("telegram") -> "وسائط تلجرام"
-                            mode == ScanMode.RISKY -> "مؤشر خطورة - مراجعة يدوية"
-                            mode == ScanMode.LARGE -> "ملفات كبيرة"
-                            mode == ScanMode.OLD -> "ملفات قديمة"
-                            mode == ScanMode.EMPTY -> "ملفات فارغة"
-                            else -> cat ?: "ملف"
-                        }
-                        results.add(ScanItem(file, file.length(), reason))
-                    }
-                    if (results.size >= 20000) break
+            while(queue.isNotEmpty() && all.size < 100000) {
+                val (dir,depth)=queue.removeFirst()
+                val children=try{dir.listFiles()?.toList().orEmpty()}catch(_:SecurityException){emptyList()}
+                if(dir!=root && children.isEmpty()) emptyDirs.add(dir)
+                for(f in children) {
+                    if(f.isDirectory) {
+                        val rel=runCatching{f.relativeTo(root).path}.getOrDefault(f.name)
+                        if(depth<18 && excluded.none{rel==it || rel.startsWith("$it/")}) queue.add(f to depth+1)
+                    } else if(f.isFile && f.canRead()) all.add(f)
                 }
             }
-            results
+            val results=mutableListOf<ScanItem>()
+            val cutoff=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(180)
+            val duplicateHashes=mutableMapOf<String,MutableList<File>>()
+            val total=(all.size+emptyDirs.size).coerceAtLeast(1)
+            all.forEachIndexed { index,file ->
+                val ext=file.extension.lowercase()
+                val path=file.absolutePath.lowercase()
+                val category=categories.entries.firstOrNull{ext in it.value}?.key
+                val inCache=cacheNames.contains(file.parentFile?.name?.lowercase())
+                val temp=ext in tempExtensions && (olderThan==0L || file.lastModified()<olderThan)
+                val thumbnail=path.contains("/.thumbnails/") || path.contains("/thumbnails/") || file.name.startsWith(".thumb")
+                val media=ext in mediaExtensions
+                val chat=(path.contains("/whatsapp/")||path.contains("/telegram/"))&&media
+                val doubleExt=file.name.matches(Regex("(?i).+\\.(jpg|jpeg|png|pdf|mp4|mp3)\\.(apk|dex|jar|sh|js|exe)"))
+                val risky=doubleExt || (ext in setOf("dex","jar","sh","so","js","apk","xapk") && file.name.contains("payload",true))
+                val match=when(mode) {
+                    ScanMode.CLEANUP -> temp || inCache || thumbnail
+                    ScanMode.FILES -> category!=null
+                    ScanMode.TEMP -> temp
+                    ScanMode.UNIMPORTANT -> inCache || thumbnail
+                    ScanMode.MEDIA -> media
+                    ScanMode.DOCUMENTS -> ext in categories["مستندات"].orEmpty()
+                    ScanMode.INSTALLERS -> ext in categories["تطبيقات APK"].orEmpty()
+                    ScanMode.LARGE -> file.length()>=largeLimit
+                    ScanMode.OLD -> file.lastModified() in 1 until cutoff
+                    ScanMode.EMPTY -> file.length()==0L
+                    ScanMode.THUMBNAILS -> thumbnail
+                    ScanMode.CHAT_APPS -> chat
+                    ScanMode.RISKY -> risky
+                    ScanMode.EMPTY_DIRS, ScanMode.DUPLICATES, ScanMode.LOW_QUALITY -> false
+                }
+                if(match) {
+                    val reason=when {
+                        temp -> "مؤقت"
+                        thumbnail -> "صور مصغرة مخبأة"
+                        inCache -> "مخلفات مجلد تخزين مؤقت"
+                        mode==ScanMode.CHAT_APPS && path.contains("whatsapp")->"وسائط واتساب"
+                        mode==ScanMode.CHAT_APPS && path.contains("telegram")->"وسائط تلجرام"
+                        mode==ScanMode.RISKY->"مؤشر خطورة للمراجعة"
+                        else->category ?: "ملف"
+                    }
+                    results.add(ScanItem(file,file.length(),reason))
+                }
+                if(mode==ScanMode.DUPLICATES && ext in categories["صور"].orEmpty()) {
+                    val hash=runCatching{sha256(file)}.getOrNull()
+                    if(hash!=null) duplicateHashes.getOrPut(hash){mutableListOf()}.add(file)
+                }
+                if(mode==ScanMode.LOW_QUALITY && ext in categories["صور"].orEmpty()) {
+                    val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                    runCatching{BitmapFactory.decodeFile(file.absolutePath,options)}
+                    if(options.outWidth in 1..640 || options.outHeight in 1..480 || file.length()<45_000L)
+                        results.add(ScanItem(file,file.length(),"صورة منخفضة الدقة - راجعها"))
+                }
+                if(index%20==0 || index==all.lastIndex) onProgress(((index+1)*100/total).coerceIn(0,99))
+            }
+            if(mode==ScanMode.DUPLICATES) duplicateHashes.values.filter{it.size>1}.forEach{group->
+                group.drop(1).forEach{results.add(ScanItem(it,it.length(),"صورة مكررة"))}
+            }
+            if(mode==ScanMode.EMPTY_DIRS) emptyDirs.forEach{results.add(ScanItem(it,0L,"مجلد فارغ"))}
+            onProgress(100)
+            results.distinctBy{it.file.absolutePath}
         }
 
-    fun trashRoot(root: File) = File(root, ".GriffinTrash").apply { mkdirs() }
+    private fun sha256(file:File):String {
+        val digest=MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use{input->val buffer=ByteArray(8192);while(true){val n=input.read(buffer);if(n<0)break;digest.update(buffer,0,n)}}
+        return digest.digest().joinToString(""){"%02x".format(it)}
+    }
 
-    suspend fun moveToTrash(root: File, file: File) = withContext(Dispatchers.IO) {
-        val safeRoot = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
-        val safeFile = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
-        if (!file.exists() || !file.isFile || !safeFile.startsWith(safeRoot + File.separator)) return@withContext false
-        val trash = trashRoot(root)
-        val id = UUID.randomUUID().toString()
-        val destination = File(trash, id + "_" + file.name)
-        val metadata = File(trash, id + ".path")
-        try {
-            metadata.writeText(file.absolutePath)
-            if (file.renameTo(destination)) true else { metadata.delete(); false }
-        } catch (_: Exception) {
-            metadata.delete()
-            false
+    fun trashRoot(root:File)=File(root,".GriffinTrash").apply{mkdirs()}
+    suspend fun moveToTrash(root:File,file:File)=withContext(Dispatchers.IO){
+        val safeRoot=runCatching{root.canonicalPath}.getOrDefault(root.absolutePath)
+        val safeFile=runCatching{file.canonicalPath}.getOrDefault(file.absolutePath)
+        if(!file.exists() || !file.isFile || !safeFile.startsWith(safeRoot+File.separator))return@withContext false
+        val trash=trashRoot(root);val id=UUID.randomUUID().toString()
+        val destination=File(trash,id+"_"+file.name);val metadata=File(trash,id+".path")
+        try{metadata.writeText(file.absolutePath);if(file.renameTo(destination))true else{metadata.delete();false}}catch(_:Exception){metadata.delete();false}
+    }
+    suspend fun removeSafeJunk(root:File,olderThanDays:Int=7)=withContext(Dispatchers.IO){
+        val cutoff=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(olderThanDays.toLong())
+        var removed=0
+        val q=ArrayDeque<Pair<File,Int>>();q.add(root to 0);val dirs=mutableListOf<File>()
+        while(q.isNotEmpty()){
+            val (dir,depth)=q.removeFirst()
+            val children=runCatching{dir.listFiles()?.toList().orEmpty()}.getOrDefault(emptyList())
+            for(f in children){
+                if(f.isDirectory){if(f.name !in setOf("Android","data","obb",".GriffinTrash")&&depth<18)q.add(f to depth+1);dirs.add(f)}
+                else if(f.isFile && f.lastModified()<cutoff){
+                    val ext=f.extension.lowercase();val parent=f.parentFile?.name?.lowercase()
+                    val safeTemp=ext in setOf("tmp","temp","part","partial","crdownload","dmp")
+                    val safeThumb=parent in setOf(".thumbnails","thumbnails") && ext in setOf("jpg","jpeg","png","webp")
+                    if((safeTemp||safeThumb)&&runCatching{f.delete()}.getOrDefault(false))removed++
+                }
+            }
         }
+        dirs.sortedByDescending{it.path.length}.forEach{d->if(d.exists()&&d.list()?.isEmpty()==true)runCatching{d.delete()}}
+        removed
     }
-
-    suspend fun listTrash(root: File) = withContext(Dispatchers.IO) {
-        trashRoot(root).listFiles()?.filter { it.isFile && !it.extension.equals("path", true) }
-            ?.sortedByDescending { it.lastModified() }.orEmpty()
+    suspend fun listTrash(root:File)=withContext(Dispatchers.IO){trashRoot(root).listFiles()?.filter{it.isFile&&!it.extension.equals("path",true)}?.sortedByDescending{it.lastModified()}.orEmpty()}
+    suspend fun restoreFromTrash(root:File,trashed:File)=withContext(Dispatchers.IO){
+        val id=trashed.name.substringBefore("_");val metadata=File(trashRoot(root),id+".path")
+        if(!metadata.exists())return@withContext false
+        try{val original=File(metadata.readText());val safeRoot=runCatching{root.canonicalPath}.getOrDefault(root.absolutePath);val safe=runCatching{original.canonicalPath}.getOrDefault(original.absolutePath)
+            if(!safe.startsWith(safeRoot+File.separator))return@withContext false
+            original.parentFile?.mkdirs();val target=if(original.exists())File(original.parentFile,"restored_"+original.name)else original
+            val ok=trashed.renameTo(target);if(ok)metadata.delete();ok
+        }catch(_:Exception){false}
     }
-
-    suspend fun restoreFromTrash(root: File, trashed: File) = withContext(Dispatchers.IO) {
-        val id = trashed.name.substringBefore("_")
-        val metadata = File(trashRoot(root), id + ".path")
-        if (!metadata.exists()) return@withContext false
-        try {
-            val original = File(metadata.readText())
-            val safeRoot = runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)
-            val safeOriginal = runCatching { original.canonicalPath }.getOrDefault(original.absolutePath)
-            if (!safeOriginal.startsWith(safeRoot + File.separator)) return@withContext false
-            original.parentFile?.mkdirs()
-            val target = if (original.exists()) File(original.parentFile, "restored_" + original.name) else original
-            val restored = trashed.renameTo(target)
-            if (restored) metadata.delete()
-            restored
-        } catch (_: Exception) { false }
-    }
-
-    suspend fun deletePermanently(file: File) = withContext(Dispatchers.IO) {
-        try {
-            val id = file.name.substringBefore("_")
-            val deleted = file.delete()
-            if (deleted) File(file.parentFile, id + ".path").delete()
-            deleted
-        } catch (_: Exception) { false }
-    }
+    suspend fun deletePermanently(file:File)=withContext(Dispatchers.IO){try{val id=file.name.substringBefore("_");val ok=file.delete();if(ok)File(file.parentFile,id+".path").delete();ok}catch(_:Exception){false}}
 }

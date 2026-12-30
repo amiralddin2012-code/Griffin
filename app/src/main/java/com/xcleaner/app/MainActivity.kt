@@ -1,8 +1,10 @@
 package com.xcleaner.app
 
 import android.Manifest
-import android.app.TimePickerDialog
+import android.app.usage.UsageStats
+import android.app.usage.UsageStatsManager
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -27,7 +29,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
-import com.xcleaner.app.core.engine.AutomaticCleanup
 import com.xcleaner.app.core.engine.ScanMode
 import com.xcleaner.app.core.engine.SystemCleanerEngine
 import com.xcleaner.app.core.model.AppThemePreset
@@ -39,467 +40,239 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var accessGranted by mutableStateOf(false)
-
     private fun hasStorageAccess(): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
             (Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        accessGranted = hasStorageAccess()
-        setContent { GriffinApp() }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        accessGranted = hasStorageAccess()
-    }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); accessGranted=hasStorageAccess(); setContent { GriffinApp() } }
+    override fun onResume() { super.onResume(); accessGranted=hasStorageAccess() }
 
     private fun requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + packageName)))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
-        } else {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                501
-            )
-        }
+            try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:$packageName"))) }
+            catch (_:Exception) { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+        } else ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE),501)
     }
-
-    private fun openExternal(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-            startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:pointtech91@gmail.com")))
-        }
-    }
-
-    private fun donate() {
-        // Replace this with the creator's verified donation URL when one is available.
-        val donationUrl = ""
-        if (donationUrl.isNotBlank()) openExternal(donationUrl)
-        else openExternal("mailto:pointtech91@gmail.com?subject=Support%20Griffin%20Donation")
-    }
-
+    private fun donate() = startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Support%20Griffin")))
     private fun shareApp() {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "Griffin — تطبيق مجاني لتنظيف وإدارة الملفات، بدون إعلانات أو مشتريات.")
-        }
-        startActivity(Intent.createChooser(send, "مشاركة Griffin"))
+        val send=Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,"Griffin — منظف ومدير ملفات مجاني بدون إعلانات أو مشتريات.")}
+        startActivity(Intent.createChooser(send,"مشاركة Griffin"))
     }
+    private fun openUsageAccess()=startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    private fun usageAccessGranted():Boolean {
+        val appOps=getSystemService(APP_OPS_SERVICE) as android.app.AppOpsManager
+        @Suppress("DEPRECATION")
+        return appOps.checkOpNoThrow("android:get_usage_stats",android.os.Process.myUid(),packageName)==android.app.AppOpsManager.MODE_ALLOWED
+    }
+    private fun recentAppUsage():List<UsageStats> {
+        val manager=getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
+        val now=System.currentTimeMillis()
+        return manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY,now-86400000L,now).orEmpty()
+            .filter{it.totalTimeInForeground>0 && it.packageName!=packageName}.sortedByDescending{it.totalTimeInForeground}.take(15)
+    }
+    private fun installedApps():List<ApplicationInfo> =
+        packageManager.getInstalledApplications(PackageManager.GET_META_DATA).filter{it.packageName!=packageName}
+            .sortedBy{packageManager.getApplicationLabel(it).toString().lowercase()}
 
     @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun GriffinApp() {
-        val prefs = remember { getSharedPreferences("griffin_settings", MODE_PRIVATE) }
-        var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
-        var theme by remember {
-            mutableStateOf(
-                runCatching { AppThemePreset.valueOf(prefs.getString("theme", AppThemePreset.OCEAN_DARK.name)!!) }
-                    .getOrDefault(AppThemePreset.OCEAN_DARK)
-            )
-        }
-        var showSplash by remember { mutableStateOf(true) }
-        var page by remember { mutableIntStateOf(0) }
-        var scanning by remember { mutableStateOf(false) }
-        var scanMode by remember { mutableStateOf(ScanMode.ALL) }
-        var scanItems by remember { mutableStateOf<List<ScanItem>>(emptyList()) }
-        var trashItems by remember { mutableStateOf<List<File>>(emptyList()) }
-        var selected by remember { mutableStateOf<Set<File>>(emptySet()) }
-        var selectedCategory by remember { mutableStateOf("الكل") }
-        var message by remember { mutableStateOf("") }
-        var showDeleteDialog by remember { mutableStateOf(false) }
-        var permanent by remember { mutableStateOf(false) }
-        var showLanguageDialog by remember { mutableStateOf(false) }
-        var showThemeDialog by remember { mutableStateOf(false) }
-        val ar = language == "ar"
-        fun t(arabic: String, english: String) = if (ar) arabic else english
-        val scope = rememberCoroutineScope()
-        val root = remember { Environment.getExternalStorageDirectory() }
-        val engine = remember { SystemCleanerEngine() }
-        val stats = remember(page, accessGranted) { android.os.StatFs(root.path) }
-        val total = stats.totalBytes.coerceAtLeast(1L)
-        val used = (total - stats.availableBytes).coerceAtLeast(0L)
-        val categories = listOf("الكل", "مؤقت", "غير مهم محتمل", "صور", "فيديو", "صوت وموسيقى", "مستندات", "أرشيفات", "تطبيقات")
-        val shown = scanItems.filter { selectedCategory == "الكل" || it.reason == selectedCategory }
+    @Composable private fun GriffinApp() {
+        val prefs=remember{getSharedPreferences("griffin_settings",MODE_PRIVATE)}
+        var language by remember{mutableStateOf(prefs.getString("language","ar")?:"ar")}
+        var theme by remember{mutableStateOf(runCatching{AppThemePreset.valueOf(prefs.getString("theme",AppThemePreset.OCEAN_DARK.name)!!)}.getOrDefault(AppThemePreset.OCEAN_DARK))}
+        var splash by remember{mutableStateOf(true)}
+        var page by remember{mutableIntStateOf(0)}
+        var scanning by remember{mutableStateOf(false)}
+        var progress by remember{mutableIntStateOf(0)}
+        var scanMode by remember{mutableStateOf(ScanMode.CLEANUP)}
+        var results by remember{mutableStateOf<List<ScanItem>>(emptyList())}
+        var selected by remember{mutableStateOf<Set<File>>(emptySet())}
+        var filter by remember{mutableStateOf("الكل")}
+        var message by remember{mutableStateOf("")}
+        var trash by remember{mutableStateOf<List<File>>(emptyList())}
+        var usage by remember{mutableStateOf<List<UsageStats>>(emptyList())}
+        var apps by remember{mutableStateOf<List<ApplicationInfo>>(emptyList())}
+        var languageDialog by remember{mutableStateOf(false)}
+        var themeDialog by remember{mutableStateOf(false)}
+        var deleteDialog by remember{mutableStateOf(false)}
+        var permanent by remember{mutableStateOf(false)}
+        val ar=language=="ar"
+        fun t(a:String,e:String)=if(ar)a else e
+        val scope=rememberCoroutineScope()
+        val root=remember{Environment.getExternalStorageDirectory()}
+        val engine=remember{SystemCleanerEngine()}
+        val stats=remember(page,accessGranted){android.os.StatFs(root.path)}
+        val total=stats.totalBytes.coerceAtLeast(1L)
+        val used=(total-stats.availableBytes).coerceAtLeast(0L)
+        val categories=listOf("الكل","مؤقت","مخلفات","صور","فيديو","صوت","مستندات","أرشيفات","تطبيقات APK")
+        val filtered=results.filter{filter=="الكل" || it.reason.contains(filter,true)}
 
-        LaunchedEffect(Unit) {
-            delay(1400)
-            showSplash = false
-            if (!hasStorageAccess()) requestStorageAccess()
+        fun runScan(mode:ScanMode) {
+            if(!hasStorageAccess()){message=t("امنح صلاحية الوصول من بطاقة الصلاحيات أدناه.","Grant storage access from the permissions card below.");page=0;return}
+            scanMode=mode;page=1;scanning=true;progress=0;selected=emptySet();message=""
+            scope.launch {
+                try { results=engine.scan(root,mode=mode,onProgress={progress=it});message=t("اكتمل البحث: ","Search complete: ")+results.size+t(" نتيجة."," results.") }
+                catch(e:Exception){message=t("تعذر إكمال البحث: ","Search failed: ")+(e.localizedMessage?:"Unknown error")}
+                finally{scanning=false;progress=100}
+            }
         }
+        fun loadTrash(){scope.launch{trash=engine.listTrash(root)}}
+        LaunchedEffect(Unit){delay(7000);splash=false}
 
         GriffinTheme(theme) {
-            if (showSplash) {
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surface))
-                    ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Image(painterResource(R.drawable.griffin_logo), null, Modifier.size(132.dp))
-                        Text("Griffin", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                        Text(
-                            t("دعمك يساعدنا على إبقائه مجانياً وبدون إعلانات أو خيارات شراء", "Your support helps keep Griffin free, ad-free and without in-app purchases"),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(t("صُنع هذا التطبيق بحب ♥️", "This app was made with love ♥️"))
-                        Text("جميع الحقوق محفوظة للمطور ©pointtech", style = MaterialTheme.typography.bodySmall)
-                        Text("pointtech91@gmail.com", style = MaterialTheme.typography.bodyMedium)
-                        Button(onClick = { donate() }, modifier = Modifier.fillMaxWidth()) {
-                            Text(t("تبرع لنا ❤️", "Support us ❤️"))
-                        }
-                        TextButton(onClick = { showSplash = false; if (!hasStorageAccess()) requestStorageAccess() }) {
-                            Text(t("متابعة إلى التطبيق", "Continue to Griffin"))
-                        }
+            if(splash) {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background,MaterialTheme.colorScheme.surface))),contentAlignment=Alignment.Center) {
+                    Column(Modifier.fillMaxWidth().padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                        Image(painterResource(R.drawable.griffin_logo),contentDescription="Griffin",modifier=Modifier.size(132.dp))
+                        Text("Griffin",style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.ExtraBold,color=MaterialTheme.colorScheme.onBackground)
+                        Text(t("دعمك يساعدنا على إبقاء التطبيق مجانياً وبدون إعلانات أو خيارات شراء","Your support keeps Griffin free, ad-free and without in-app purchases"),color=MaterialTheme.colorScheme.onBackground)
+                        Text(t("صُنع هذا التطبيق بحب ♥️","Made with love ♥️"),color=MaterialTheme.colorScheme.onBackground)
+                        Text("جميع الحقوق محفوظة للمطور ©pointtech",color=MaterialTheme.colorScheme.onBackground)
+                        Text("pointtech91@gmail.com",color=MaterialTheme.colorScheme.onBackground)
+                        Button(onClick={donate()},modifier=Modifier.fillMaxWidth()){Text(t("تبرع لنا ❤️","Donate ❤️"))}
+                        Text(t("سيبدأ التطبيق بعد 7 ثوانٍ","The app will open after 7 seconds"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onBackground)
                     }
                 }
             } else {
                 Scaffold(
-                    topBar = {
-                        TopAppBar(
-                            title = {
-                                Column {
-                                    Text("Griffin", fontWeight = FontWeight.Bold)
-                                    Text(t("منظف وإدارة الملفات", "Cleaner & file manager"), style = MaterialTheme.typography.labelSmall)
-                                }
-                            },
-                            actions = { TextButton(onClick = { page = 2 }) { Text(t("الإعدادات", "Settings")) } }
+                    topBar={TopAppBar(title={Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Image(painterResource(R.drawable.griffin_logo),null,Modifier.size(40.dp))
+                        Column{Text("Griffin",fontWeight=FontWeight.Bold);Text(t("تنظيف ذكي • مدير الملفات","Smart cleaner • File manager"),style=MaterialTheme.typography.labelSmall)}
+                    }},actions={TextButton(onClick={donate()}){Text(t("تبرع ❤️","Donate ❤️"))}})},
+                    bottomBar={NavigationBar{
+                        NavigationBarItem(selected=page==0,onClick={page=0},icon={Text("⌂")},label={Text(t("الرئيسية","Home"))}
                         )
-                    },
-                    bottomBar = {
-                        NavigationBar {
-                            NavigationBarItem(page == 0, { page = 0 }, { Text("⌂") }, label = { Text(t("الرئيسية", "Home")) })
-                            NavigationBarItem(page == 1, {
-                                page = 1
-                                scope.launch { trashItems = engine.listTrash(root) }
-                            }, { Text("▦") }, label = { Text(t("النتائج", "Results")) })
-                            NavigationBarItem(page == 2, { page = 2 }, { Text("⚙") }, label = { Text(t("الإعدادات", "Settings")) })
-                        }
-                    }
-                ) { padding ->
-                    when (page) {
-                        0 -> LazyColumn(
-                            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item {
-                                Card(
-                                    Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                                ) {
-                                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(t("مساحة جهازك", "Your device storage"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                        Text(t("المستخدم: ", "Used: ") + Formatter.formatFileSize(this@MainActivity, used))
-                                        Text(t("المتاح: ", "Available: ") + Formatter.formatFileSize(this@MainActivity, stats.availableBytes))
-                                        LinearProgressIndicator(
-                                            progress = { (used.toFloat() / total).coerceIn(0f, 1f) },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                        NavigationBarItem(selected=page==1,onClick={page=1},icon={Text("⌕")},label={Text(t("النتائج","Results"))})
+                        NavigationBarItem(selected=page==2,onClick={page=2},icon={Text("⚙")},label={Text(t("الإعدادات","Settings"))})
+                    }}
+                ){padding->
+                    when(page){
+                        0->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            item{
+                                Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+                                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(t("مساحة التخزين","Storage overview"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                                        Text(t("المستخدم: ","Used: ")+Formatter.formatFileSize(this@MainActivity,used))
+                                        Text(t("المتاح: ","Free: ")+Formatter.formatFileSize(this@MainActivity,stats.availableBytes))
+                                        LinearProgressIndicator(progress={(used.toFloat()/total).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
                                     }
                                 }
                             }
-                            item {
-                                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(t("البحث والاكتشاف الذكي", "Smart search & discovery"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                        Text(t("افحص الملفات وصنّفها قبل اتخاذ قرار الحذف. لن يحذف Griffin ملفاتك تلقائياً.", "Scan and classify files before deleting. Griffin never removes your files automatically."))
-                                        val modes = listOf(
-                                            ScanMode.ALL to t("شامل", "All"),
-                                            ScanMode.TEMP to t("مؤقتة", "Temporary"),
-                                            ScanMode.UNIMPORTANT to t("غير مهمة", "Junk candidates"),
-                                            ScanMode.MEDIA to t("وسائط", "Media"),
-                                            ScanMode.DOCUMENTS to t("مستندات", "Documents"),
-                                            ScanMode.INSTALLERS to "APK",
-                                            ScanMode.LARGE to t("كبيرة", "Large"),
-                                            ScanMode.OLD to t("قديمة", "Old"),
-                                            ScanMode.EMPTY to t("فارغة", "Empty"),
-                                            ScanMode.CHAT_APPS to t("واتساب/تلجرام", "WhatsApp/Telegram"),
-                                            ScanMode.RISKY to t("مؤشرات خطورة", "Risk indicators")
-                                        )
-                                        modes.chunked(3).forEach { group ->
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                group.forEach { pair ->
-                                                    FilterChip(
-                                                        selected = scanMode == pair.first,
-                                                        onClick = { scanMode = pair.first },
-                                                        label = { Text(pair.second) },
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                }
-                                                repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
-                                            }
-                                        }
-                                        Button(
-                                            enabled = !scanning,
-                                            onClick = {
-                                                if (!accessGranted) requestStorageAccess()
-                                                else scope.launch {
-                                                    scanning = true
-                                                    message = ""
-                                                    selected = emptySet()
-                                                    try {
-                                                        scanItems = engine.scan(root, mode = scanMode)
-                                                        message = t("اكتمل الفحص: ", "Scan complete: ") + scanItems.size + t(" نتيجة.", " results.")
-                                                        page = 1
-                                                    } catch (e: Exception) {
-                                                        message = t("تعذر الفحص: ", "Scan failed: ") + (e.localizedMessage ?: "Unknown error")
-                                                    } finally {
-                                                        scanning = false
+                            item{
+                                Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp)){
+                                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(t("الأذونات المطلوبة","Required permissions"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                                        Text(if(accessGranted)t("الوصول إلى الملفات: مفعّل","File access: granted")else t("الوصول إلى الملفات: مطلوب لبدء الفحص وإدارة الملفات","File access: needed for scanning and file management"))
+                                        Button(onClick={requestStorageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("منح / إدارة صلاحية الملفات","Grant / manage file access"))}
+                                        OutlinedButton(onClick={openUsageAccess},modifier=Modifier.fillMaxWidth()){Text(t("صلاحية إحصاءات استخدام التطبيقات","App usage statistics access"))}
+                                        Text(t("تُمنح صلاحية الوصول الواسع من إعدادات Android بقرارك. لا يمكن للتطبيق الوصول إلى مجلدات Android/data الخاصة أو فرض صلاحيات مدير مطلقة.","Broad file access is granted by you in Android Settings. Android/data private app folders and unrestricted administrator privileges are unavailable to ordinary apps."),style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            item{Text(t("ماذا تريد أن تفعل؟","What would you like to do?"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
+                            item{
+                                val tiles=listOf(
+                                    Triple("🧹",t("بحث التنظيف","Junk cleanup"),{runScan(ScanMode.CLEANUP)}),
+                                    Triple("📁",t("مدير الملفات","File manager"),{runScan(ScanMode.FILES)}),
+                                    Triple("🔋",t("استهلاك البطارية","Battery usage"),{usage=recentAppUsage();page=3}),
+                                    Triple("📦",t("إلغاء تثبيت التطبيقات","Uninstall apps"),{apps=installedApps();page=4}),
+                                    Triple("🖼️",t("الصور المكررة","Duplicate photos"),{runScan(ScanMode.DUPLICATES)}),
+                                    Triple("🌄",t("صور منخفضة الجودة","Low quality photos"),{runScan(ScanMode.LOW_QUALITY)}),
+                                    Triple("📂",t("المجلدات الفارغة","Empty folders"),{runScan(ScanMode.EMPTY_DIRS)}),
+                                    Triple("🗑️",t("سلة Griffin","Griffin Trash"),{loadTrash();page=5}),
+                                    Triple("⚙️",t("الإعدادات","Settings"),{page=2})
+                                )
+                                Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                                    tiles.chunked(3).forEach{row->
+                                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                            row.forEach{tile->
+                                                Card(onClick={tile.third()},modifier=Modifier.weight(1f).height(112.dp),shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant)){
+                                                    Column(Modifier.fillMaxSize().padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                                        Text(tile.first,style=MaterialTheme.typography.headlineMedium)
+                                                        Text(tile.second,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
                                                     }
                                                 }
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) { Text(if (scanning) t("جارٍ البحث والفحص…", "Scanning…") else t("ابدأ البحث والفحص", "Start scan")) }
-                                        if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-                                        if (!accessGranted) OutlinedButton(onClick = { requestStorageAccess() }, modifier = Modifier.fillMaxWidth()) {
-                                            Text(t("منح صلاحية الوصول للملفات", "Grant file access"))
-                                        }
-                                    }
-                                }
-                            }
-                            item {
-                                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(t("Griffin مجاني دائماً", "Griffin stays free"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(t("بدون إعلانات، وبدون اشتراكات أو مشتريات داخل التطبيق. دعمك اختياري ويساعد في التطوير.", "No ads, subscriptions or in-app purchases. Donations are optional and help development."))
-                                        Button(onClick = { donate() }, modifier = Modifier.fillMaxWidth()) { Text(t("تبرع لنا ❤️", "Donate ❤️")) }
-                                    }
-                                }
-                            }
-                            item {
-                                OutlinedButton(
-                                    onClick = { page = 1; scope.launch { trashItems = engine.listTrash(root) } },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(t("فتح سلة محذوفات Griffin", "Open Griffin Trash")) }
-                            }
-                        }
-
-                        1 -> LazyColumn(
-                            Modifier.fillMaxSize().padding(padding).padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item { Text(t("نتائج البحث والاكتشاف", "Search & discovery results"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
-                            categories.chunked(3).forEach { group ->
-                                item {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        group.forEach { category ->
-                                            val label = if (ar) category else when (category) {
-                                                "الكل" -> "All"
-                                                "مؤقت" -> "Temporary"
-                                                "غير مهم محتمل" -> "Possible junk"
-                                                "صور" -> "Images"
-                                                "فيديو" -> "Videos"
-                                                "صوت وموسيقى" -> "Audio"
-                                                "مستندات" -> "Documents"
-                                                "أرشيفات" -> "Archives"
-                                                else -> "Apps"
                                             }
-                                            FilterChip(
-                                                selectedCategory == category,
-                                                { selectedCategory = category },
-                                                label = { Text(label) },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
-                            }
-                            item { Text(t("النتائج: ", "Results: ") + shown.size, style = MaterialTheme.typography.titleMedium) }
-                            items(shown.take(3000), key = { it.file.absolutePath }) { item ->
-                                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-                                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(selected.contains(item.file), { checked ->
-                                            selected = if (checked) selected + item.file else selected - item.file
-                                        })
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            MediaThumbnail(item.file)
-                                            Text(item.file.name, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                            Text(item.reason + " • " + Formatter.formatFileSize(this@MainActivity, item.sizeBytes), style = MaterialTheme.typography.labelSmall)
-                                            Text(item.file.parent ?: "", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                            repeat(3-row.size){Spacer(Modifier.weight(1f))}
                                         }
                                     }
                                 }
                             }
-                            item {
-                                Button(
-                                    enabled = selected.isNotEmpty(),
-                                    onClick = { permanent = false; showDeleteDialog = true },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(t("نقل المحدد إلى السلة (", "Move selected to Trash (") + selected.size + ")") }
-                                OutlinedButton(
-                                    enabled = selected.isNotEmpty(),
-                                    onClick = { permanent = true; showDeleteDialog = true },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(t("حذف نهائي للمحدد", "Permanently delete selected")) }
-                            }
-                            item { Divider(); Text(t("سلة Griffin", "Griffin Trash"), style = MaterialTheme.typography.titleLarge) }
-                            if (trashItems.isEmpty()) item { Text(t("السلة فارغة", "Trash is empty")) }
-                            items(trashItems, key = { it.absolutePath }) { file ->
-                                ListItem(
-                                    headlineContent = { Text(file.name.substringAfter("_", file.name), maxLines = 1) },
-                                    supportingContent = { Text(Formatter.formatFileSize(this@MainActivity, file.length())) },
-                                    trailingContent = {
-                                        Row {
-                                            TextButton(onClick = {
-                                                scope.launch {
-                                                    if (engine.restoreFromTrash(root, file)) trashItems = engine.listTrash(root)
-                                                }
-                                            }) { Text(t("استعادة", "Restore")) }
-                                            TextButton(onClick = {
-                                                scope.launch {
-                                                    engine.deletePermanently(file)
-                                                    trashItems = engine.listTrash(root)
-                                                }
-                                            }) { Text(t("نهائي", "Delete")) }
-                                        }
+                            item{
+                                Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){
+                                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(t("التنظيف الآمن","Safe cleanup"),fontWeight=FontWeight.Bold)
+                                        Text(t("يمكن تنظيف الملفات المؤقتة القديمة ومصغرات التخزين المؤقت والمجلدات الفارغة. لا يحذف التطبيق الصور الشخصية أو ملفات APK تلقائياً.","Old temporary files, thumbnail caches and empty folders can be cleaned. Personal photos and APK installers are never auto-deleted."))
+                                        Button(onClick={scope.launch{if(!accessGranted)requestStorageAccess() else {val count=engine.removeSafeJunk(root,7);message=t("حُذفت ملفات آمنة: ","Safe files removed: ")+count}}},modifier=Modifier.fillMaxWidth()){Text(t("تنظيف آمن الآن","Run safe cleanup now"))}
+                                        if(message.isNotBlank())Text(message)
                                     }
-                                )
+                                }
                             }
                         }
-
-                        else -> LazyColumn(
-                            Modifier.fillMaxSize().padding(padding).padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item { Text(t("الإعدادات", "Settings"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
-                            item {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedButton(onClick = { showLanguageDialog = true }, modifier = Modifier.weight(1f)) {
-                                        Text(t("🌐 اللغة", "🌐 Language"))
-                                    }
-                                    OutlinedButton(onClick = { showThemeDialog = true }, modifier = Modifier.weight(1f)) {
-                                        Text(t("🎨 الثيمات", "🎨 Themes"))
+                        1->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            item{Text(t("نتائج البحث","Search results"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+                            item{Text(if(scanMode==ScanMode.CLEANUP)t("بحث التنظيف","Cleanup scan")else t("مدير الملفات","File manager"))}
+                            item{if(scanning){LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth());Text("$progress%  •  "+t("جارٍ فحص الملفات","Scanning files"))}else Text(message)}
+                            item{
+                                Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                    categories.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                        row.forEach{cat->FilterChip(selected=filter==cat,onClick={filter=cat},label={Text(if(ar)cat else when(cat){"الكل"->"All";"مؤقت"->"Temp";"مخلفات"->"Cache";"صور"->"Images";"فيديو"->"Video";"صوت"->"Audio";"مستندات"->"Docs";"أرشيفات"->"Archives";else->"APK"})})}
+                                    }}
+                                }
+                            }
+                            item{Text(t("العناصر: ","Items: ")+filtered.size)}
+                            items(filtered.take(5000),key={it.file.absolutePath}){item->
+                                Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)){
+                                    Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Checkbox(checked=selected.contains(item.file),onCheckedChange={checked->selected=if(checked)selected+item.file else selected-item.file})
+                                        MediaThumbnail(item.file)
+                                        Column(Modifier.weight(1f).padding(start=8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                            Text(item.file.name,maxLines=1,fontWeight=FontWeight.SemiBold)
+                                            Text(item.reason,style=MaterialTheme.typography.labelSmall)
+                                            Text(Formatter.formatFileSize(this@MainActivity,item.sizeBytes),style=MaterialTheme.typography.labelSmall)
+                                            Text(item.file.parent?: "",maxLines=1,style=MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
-                            item { Text(if (accessGranted) t("صلاحية الوصول للملفات: مفعّلة", "File access: granted") else t("صلاحية الوصول للملفات: غير مفعّلة", "File access: not granted")) }
-                            item { Button(onClick = { requestStorageAccess() }, modifier = Modifier.fillMaxWidth()) { Text(t("إدارة صلاحيات الوصول", "Manage access permissions")) } }
-                            item { Text(t("صلاحية بيانات الاستخدام اختيارية وتُمنح من إعدادات أندرويد. لا يستطيع التطبيق الحصول على صلاحيات مدير مطلقة.", "Usage access is optional and must be granted in Android Settings. Ordinary apps cannot obtain unrestricted administrator privileges."), style = MaterialTheme.typography.bodySmall) }
-                            item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) { Text(t("فتح صلاحية بيانات الاستخدام", "Open usage access settings")) } }
-                            item { Divider(); Text(t("التنظيف المجدول", "Scheduled cleaning"), style = MaterialTheme.typography.titleLarge) }
-                            item { Text(t("يحذف التنظيف المجدول الملفات المؤقتة القديمة التي يمكن الوصول إليها فقط. لا يحذف الصور أو الفيديوهات أو بيانات التطبيقات الخاصة تلقائياً.", "Scheduled cleaning only removes old temporary files it can access. It never automatically deletes media or private app data."), style = MaterialTheme.typography.bodySmall) }
-                            item {
-                                Button(onClick = {
-                                    TimePickerDialog(
-                                        this@MainActivity,
-                                        { _, hour, minute ->
-                                            AutomaticCleanup.schedule(this@MainActivity, hour, minute)
-                                            message = t("تم ضبط التنظيف اليومي على ", "Daily cleanup set for ") + "%02d:%02d".format(hour, minute)
-                                        },
-                                        3, 0, true
-                                    ).show()
-                                }, modifier = Modifier.fillMaxWidth()) { Text(t("تحديد وقت التنظيف اليومي", "Set daily cleanup time")) }
+                            item{
+                                Button(enabled=selected.isNotEmpty(),onClick={permanent=false;deleteDialog=true},modifier=Modifier.fillMaxWidth()){Text(t("نقل المحدد إلى السلة","Move selected to Trash"))}
+                                OutlinedButton(enabled=selected.isNotEmpty(),onClick={permanent=true;deleteDialog=true},modifier=Modifier.fillMaxWidth()){Text(t("حذف نهائي للمحدد","Permanently delete selected"))}
                             }
-                            item { OutlinedButton(onClick = { AutomaticCleanup.cancel(this@MainActivity); message = t("تم إلغاء الجدولة", "Schedule cancelled") }, modifier = Modifier.fillMaxWidth()) { Text(t("إلغاء التنظيف المجدول", "Cancel scheduled cleaning")) } }
-                            item { Text(message) }
-                            item { Divider(); Text(t("إدارة التطبيقات", "App management"), style = MaterialTheme.typography.titleLarge) }
-                            item { Text(t("لا يسمح Android بمسح بيانات التطبيقات الأخرى بصمت. يمكنك فتح صفحة معلومات التطبيق وإدارة التخزين يدوياً.", "Android does not allow silently clearing another app's data. Open its app info page to manage storage manually."), style = MaterialTheme.typography.bodySmall) }
-                            item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.whatsapp"))) }, modifier = Modifier.fillMaxWidth()) { Text(t("إدارة مساحة WhatsApp", "Manage WhatsApp storage")) } }
-                            item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:org.telegram.messenger"))) }, modifier = Modifier.fillMaxWidth()) { Text(t("إدارة مساحة Telegram", "Manage Telegram storage")) } }
-                            item { OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) { Text(t("عرض جميع التطبيقات", "View all apps")) } }
-                            item { Divider(); Text(t("حول Griffin", "About Griffin"), style = MaterialTheme.typography.titleLarge) }
-                            item { Text(t("دعمك يساعدنا على إبقاء التطبيق مجانياً وبدون إعلانات أو خيارات شراء.", "Your support helps keep the app free, ad-free and without in-app purchases.")) }
-                            item { Text(t("صُنع هذا التطبيق بحب ♥️", "Made with love ♥️")) }
-                            item { Text("جميع الحقوق محفوظة للمطور ©pointtech") }
-                            item { Text("pointtech91@gmail.com") }
-                            item { Button(onClick = { donate() }, modifier = Modifier.fillMaxWidth()) { Text(t("تبرع لنا ❤️", "Donate ❤️")) } }
-                            item { OutlinedButton(onClick = { shareApp() }, modifier = Modifier.fillMaxWidth()) { Text(t("مشاركة التطبيق", "Share app")) } }
-                            item { OutlinedButton(onClick = { openExternal("mailto:pointtech91@gmail.com?subject=Griffin%20Support") }, modifier = Modifier.fillMaxWidth()) { Text(t("اتصل بنا", "Contact us")) } }
+                        }
+                        2->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            item{Text(t("الإعدادات","Settings"),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)}
+                            item{Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){OutlinedButton(onClick={languageDialog=true},modifier=Modifier.weight(1f)){Text(t("🌐 اللغة","🌐 Language"))};OutlinedButton(onClick={themeDialog=true},modifier=Modifier.weight(1f)){Text(t("🎨 الثيمات","🎨 Themes"))}}}
+                            item{Text(t("Griffin مجاني، بدون إعلانات أو مشتريات داخل التطبيق.","Griffin is free, ad-free and has no in-app purchases."))}
+                            item{Text(t("صُنع هذا التطبيق بحب ♥️ • جميع الحقوق محفوظة ©pointtech","Made with love ♥️ • All rights reserved ©pointtech"))}
+                            item{Text("pointtech91@gmail.com")}
+                            item{Button(onClick={donate()},modifier=Modifier.fillMaxWidth()){Text(t("تبرع لنا ❤️","Donate ❤️"))}}
+                            item{OutlinedButton(onClick={shareApp()},modifier=Modifier.fillMaxWidth()){Text(t("مشاركة التطبيق","Share app"))}}
+                            item{OutlinedButton(onClick={startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Griffin%20Support")))},modifier=Modifier.fillMaxWidth()){Text(t("اتصل بنا","Contact us"))}}
+                            item{OutlinedButton(onClick={openUsageAccess},modifier=Modifier.fillMaxWidth()){Text(t("إذن إحصاءات الاستخدام","Usage statistics permission"))}}
+                        }
+                        3->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            item{Text(t("التطبيقات الأكثر استخداماً","Most-used apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+                            item{Text(t("ترتيب تقديري حسب وقت الاستخدام خلال آخر 24 ساعة، وليس قياساً مباشراً لاستهلاك البطارية. لقراءة الاستهلاك الفعلي افتح صفحة بطارية النظام.","Estimated ranking by foreground usage in the last 24 hours, not direct battery measurements. Use Android Battery settings for actual battery usage."),style=MaterialTheme.typography.bodySmall)}
+                            item{if(!usageAccessGranted())Button(onClick={openUsageAccess}){Text(t("منح صلاحية إحصاءات الاستخدام","Grant usage access"))}}
+                            items(usage,key={it.packageName}){u->ListItem(headlineContent={Text(runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(u.packageName,0)).toString()}.getOrDefault(u.packageName))},supportingContent={Text(u.packageName)},trailingContent={Text((u.totalTimeInForeground/60000).toString()+" min")})}
+                            item{Button(onClick={startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
+                        }
+                        4->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp)){
+                            item{Text(t("التطبيقات المثبتة","Installed apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+                            items(apps,key={it.packageName}){app->ListItem(headlineContent={Text(packageManager.getApplicationLabel(app).toString())},supportingContent={Text(app.packageName)},trailingContent={TextButton(onClick={startActivity(Intent(Intent.ACTION_DELETE,Uri.parse("package:"+app.packageName)))}){Text(t("إلغاء التثبيت","Uninstall"))}})}
+                        }
+                        5->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp)){
+                            item{Text(t("سلة Griffin","Griffin Trash"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+                            items(trash,key={it.absolutePath}){file->ListItem(headlineContent={Text(file.name.substringAfter("_",file.name))},supportingContent={Text(Formatter.formatFileSize(this@MainActivity,file.length()))},trailingContent={TextButton(onClick={scope.launch{engine.restoreFromTrash(root,file);trash=engine.listTrash(root)}}){Text(t("استعادة","Restore"))}})}
+                            if(trash.isEmpty())item{Text(t("السلة فارغة","Trash is empty"))}
                         }
                     }
                 }
             }
-
-            if (showLanguageDialog) {
-                AlertDialog(
-                    onDismissRequest = { showLanguageDialog = false },
-                    title = { Text(t("اختر اللغة", "Choose language")) },
-                    text = {
-                        Column {
-                            TextButton(onClick = {
-                                language = "ar"
-                                prefs.edit().putString("language", "ar").apply()
-                                showLanguageDialog = false
-                            }) { Text("العربية") }
-                            TextButton(onClick = {
-                                language = "en"
-                                prefs.edit().putString("language", "en").apply()
-                                showLanguageDialog = false
-                            }) { Text("English") }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { showLanguageDialog = false }) { Text(t("إغلاق", "Close")) } }
-                )
-            }
-
-            if (showThemeDialog) {
-                AlertDialog(
-                    onDismissRequest = { showThemeDialog = false },
-                    title = { Text(t("اختر المظهر", "Choose appearance")) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AppThemePreset.entries.forEach { preset ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = theme == preset, onClick = {
-                                        theme = preset
-                                        prefs.edit().putString("theme", preset.name).apply()
-                                    })
-                                    Text(when (preset) {
-                                        AppThemePreset.EMERALD_LIGHT -> t("أخضر فاتح", "Emerald light")
-                                        AppThemePreset.OCEAN_DARK -> t("أزرق داكن", "Ocean dark")
-                                        AppThemePreset.AMBER_WARM -> t("كهرماني دافئ", "Amber warm")
-                                        AppThemePreset.CRIMSON_CONTRAST -> t("أحمر متباين", "Crimson contrast")
-                                    })
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text(t("تم", "Done")) } }
-                )
-            }
-
-            if (showDeleteDialog) {
-                AlertDialog(
-                    onDismissRequest = { showDeleteDialog = false },
-                    title = { Text(if (permanent) t("تأكيد الحذف النهائي", "Confirm permanent deletion") else t("نقل إلى السلة", "Move to Trash")) },
-                    text = {
-                        Text(
-                            if (permanent) t("سيتم حذف ", "Permanently delete ") + selected.size + t(" ملفاً نهائياً ولا يمكن استعادتها.", " files. This cannot be undone.")
-                            else t("سيتم نقل ", "Move ") + selected.size + t(" ملفاً إلى سلة Griffin ويمكن استعادتها.", " files to Griffin Trash for restoration.")
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            showDeleteDialog = false
-                            scope.launch {
-                                val targets = selected.toList()
-                                val done = if (permanent) targets.count { engine.deletePermanently(it) } else targets.count { engine.moveToTrash(root, it) }
-                                scanItems = scanItems.filterNot { selected.contains(it.file) }
-                                selected = emptySet()
-                                trashItems = engine.listTrash(root)
-                                message = t("تم تنفيذ العملية على ", "Operation completed for ") + done + t(" ملفاً.", " files.")
-                            }
-                        }) { Text(t("تأكيد", "Confirm")) }
-                    },
-                    dismissButton = { TextButton(onClick = { showDeleteDialog = false }) { Text(t("إلغاء", "Cancel")) } }
-                )
-            }
+            if(languageDialog)AlertDialog(onDismissRequest={languageDialog=false},title={Text(t("اختر اللغة","Choose language"))},text={Column{TextButton(onClick={language="ar";prefs.edit().putString("language","ar").apply();languageDialog=false}){Text("العربية")};TextButton(onClick={language="en";prefs.edit().putString("language","en").apply();languageDialog=false}){Text("English")}}},confirmButton={TextButton(onClick={languageDialog=false}){Text(t("إغلاق","Close"))}})
+            if(themeDialog)AlertDialog(onDismissRequest={themeDialog=false},title={Text(t("اختر المظهر","Choose theme"))},text={Column{AppThemePreset.entries.forEach{p->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=theme==p,onClick={theme=p;prefs.edit().putString("theme",p.name).apply()});Text(p.name)}}},confirmButton={TextButton(onClick={themeDialog=false}){Text(t("تم","Done"))}})
+            if(deleteDialog)AlertDialog(onDismissRequest={deleteDialog=false},title={Text(if(permanent)t("حذف نهائي","Permanent deletion")else t("نقل إلى السلة","Move to Trash"))},text={Text(t("سيتم تطبيق العملية على ","Apply this action to ")+selected.size+t(" ملفاً. راجع اختيارك قبل المتابعة."," files. Review your selection before continuing."))},confirmButton={TextButton(onClick={deleteDialog=false;scope.launch{val targets=selected.toList();val done=if(permanent)targets.count{engine.deletePermanently(it)}else targets.count{engine.moveToTrash(root,it)};results=results.filterNot{selected.contains(it.file)};selected=emptySet();message=t("تمت معالجة ","Processed ")+done+t(" ملفاً"," files")}}){Text(t("تأكيد","Confirm"))}},dismissButton={TextButton(onClick={deleteDialog=false}){Text(t("إلغاء","Cancel"))}})
         }
     }
 }
