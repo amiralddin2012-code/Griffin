@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                                         Text(t("الأذونات المطلوبة","Required permissions"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
                                         Text(if(accessGranted)t("الوصول إلى الملفات: مفعّل","File access: granted")else t("الوصول إلى الملفات: مطلوب لبدء الفحص وإدارة الملفات","File access: needed for scanning and file management"))
                                         Button(onClick={requestStorageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("منح / إدارة صلاحية الملفات","Grant / manage file access"))}
-                                        OutlinedButton(onClick={openUsageAccess},modifier=Modifier.fillMaxWidth()){Text(t("صلاحية إحصاءات استخدام التطبيقات","App usage statistics access"))}
+                                        OutlinedButton(onClick={openUsageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("صلاحية إحصاءات استخدام التطبيقات","App usage statistics access"))}
                                         Text(t("تُمنح صلاحية الوصول الواسع من إعدادات Android بقرارك. لا يمكن للتطبيق الوصول إلى مجلدات Android/data الخاصة أو فرض صلاحيات مدير مطلقة.","Broad file access is granted by you in Android Settings. Android/data private app folders and unrestricted administrator privileges are unavailable to ordinary apps."),style=MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -249,12 +249,12 @@ class MainActivity : ComponentActivity() {
                             item{Button(onClick={donate()},modifier=Modifier.fillMaxWidth()){Text(t("تبرع لنا ❤️","Donate ❤️"))}}
                             item{OutlinedButton(onClick={shareApp()},modifier=Modifier.fillMaxWidth()){Text(t("مشاركة التطبيق","Share app"))}}
                             item{OutlinedButton(onClick={startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Griffin%20Support")))},modifier=Modifier.fillMaxWidth()){Text(t("اتصل بنا","Contact us"))}}
-                            item{OutlinedButton(onClick={openUsageAccess},modifier=Modifier.fillMaxWidth()){Text(t("إذن إحصاءات الاستخدام","Usage statistics permission"))}}
+                            item{OutlinedButton(onClick={openUsageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("إذن إحصاءات الاستخدام","Usage statistics permission"))}}
                         }
                         3->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             item{Text(t("التطبيقات الأكثر استخداماً","Most-used apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
                             item{Text(t("ترتيب تقديري حسب وقت الاستخدام خلال آخر 24 ساعة، وليس قياساً مباشراً لاستهلاك البطارية. لقراءة الاستهلاك الفعلي افتح صفحة بطارية النظام.","Estimated ranking by foreground usage in the last 24 hours, not direct battery measurements. Use Android Battery settings for actual battery usage."),style=MaterialTheme.typography.bodySmall)}
-                            item{if(!usageAccessGranted())Button(onClick={openUsageAccess}){Text(t("منح صلاحية إحصاءات الاستخدام","Grant usage access"))}}
+                            item{if(!usageAccessGranted())Button(onClick={openUsageAccess()}){Text(t("منح صلاحية إحصاءات الاستخدام","Grant usage access"))}}
                             items(usage,key={it.packageName}){u->ListItem(headlineContent={Text(runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(u.packageName,0)).toString()}.getOrDefault(u.packageName))},supportingContent={Text(u.packageName)},trailingContent={Text((u.totalTimeInForeground/60000).toString()+" min")})}
                             item{Button(onClick={startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
                         }
@@ -270,9 +270,83 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if(languageDialog)AlertDialog(onDismissRequest={languageDialog=false},title={Text(t("اختر اللغة","Choose language"))},text={Column{TextButton(onClick={language="ar";prefs.edit().putString("language","ar").apply();languageDialog=false}){Text("العربية")};TextButton(onClick={language="en";prefs.edit().putString("language","en").apply();languageDialog=false}){Text("English")}}},confirmButton={TextButton(onClick={languageDialog=false}){Text(t("إغلاق","Close"))}})
-            if(themeDialog)AlertDialog(onDismissRequest={themeDialog=false},title={Text(t("اختر المظهر","Choose theme"))},text={Column{AppThemePreset.entries.forEach{p->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=theme==p,onClick={theme=p;prefs.edit().putString("theme",p.name).apply()});Text(p.name)}}},confirmButton={TextButton(onClick={themeDialog=false}){Text(t("تم","Done"))}})
-            if(deleteDialog)AlertDialog(onDismissRequest={deleteDialog=false},title={Text(if(permanent)t("حذف نهائي","Permanent deletion")else t("نقل إلى السلة","Move to Trash"))},text={Text(t("سيتم تطبيق العملية على ","Apply this action to ")+selected.size+t(" ملفاً. راجع اختيارك قبل المتابعة."," files. Review your selection before continuing."))},confirmButton={TextButton(onClick={deleteDialog=false;scope.launch{val targets=selected.toList();val done=if(permanent)targets.count{engine.deletePermanently(it)}else targets.count{engine.moveToTrash(root,it)};results=results.filterNot{selected.contains(it.file)};selected=emptySet();message=t("تمت معالجة ","Processed ")+done+t(" ملفاً"," files")}}){Text(t("تأكيد","Confirm"))}},dismissButton={TextButton(onClick={deleteDialog=false}){Text(t("إلغاء","Cancel"))}})
+            if (languageDialog) {
+                AlertDialog(
+                    onDismissRequest = { languageDialog = false },
+                    title = { Text(t("اختر اللغة", "Choose language")) },
+                    text = {
+                        Column {
+                            TextButton(onClick = {
+                                language = "ar"
+                                prefs.edit().putString("language", "ar").apply()
+                                languageDialog = false
+                            }) { Text("العربية") }
+                            TextButton(onClick = {
+                                language = "en"
+                                prefs.edit().putString("language", "en").apply()
+                                languageDialog = false
+                            }) { Text("English") }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { languageDialog = false }) { Text(t("إغلاق", "Close")) }
+                    }
+                )
+            }
+            if (themeDialog) {
+                AlertDialog(
+                    onDismissRequest = { themeDialog = false },
+                    title = { Text(t("اختر المظهر", "Choose theme")) },
+                    text = {
+                        Column {
+                            AppThemePreset.entries.forEach { preset ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(
+                                        selected = theme == preset,
+                                        onClick = {
+                                            theme = preset
+                                            prefs.edit().putString("theme", preset.name).apply()
+                                        }
+                                    )
+                                    Text(preset.name)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { themeDialog = false }) { Text(t("تم", "Done")) }
+                    }
+                )
+            }
+            if (deleteDialog) {
+                AlertDialog(
+                    onDismissRequest = { deleteDialog = false },
+                    title = { Text(if (permanent) t("حذف نهائي", "Permanent deletion") else t("نقل إلى السلة", "Move to Trash")) },
+                    text = {
+                        Text(
+                            t("سيتم تطبيق العملية على ", "Apply this action to ") + selected.size +
+                                t(" ملفاً. راجع اختيارك قبل المتابعة.", " files. Review your selection before continuing.")
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            deleteDialog = false
+                            scope.launch {
+                                val targets = selected.toList()
+                                val done = if (permanent) targets.count { engine.deletePermanently(it) }
+                                    else targets.count { engine.moveToTrash(root, it) }
+                                results = results.filterNot { selected.contains(it.file) }
+                                selected = emptySet()
+                                message = t("تمت معالجة ", "Processed ") + done + t(" ملفاً", " files")
+                                trash = engine.listTrash(root)
+                            }
+                        }) { Text(t("تأكيد", "Confirm")) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deleteDialog = false }) { Text(t("إلغاء", "Cancel")) }
+                    }
+                )
+            }
         }
     }
 }
