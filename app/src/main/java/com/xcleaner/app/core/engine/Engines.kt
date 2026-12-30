@@ -21,92 +21,112 @@ class SystemCleanerEngine {
         "أرشيفات" to setOf("zip","rar","7z","tar","gz","bz2"),
         "تطبيقات APK" to setOf("apk","apks","xapk")
     )
-    private val tempExtensions = setOf("tmp","temp","log","bak","part","partial","crdownload","cache","old","dmp")
-    private val mediaExtensions = categories["صور"].orEmpty() + categories["فيديو"].orEmpty() + categories["صوت"].orEmpty()
-    private val cacheNames = setOf("cache","caches","temp","tmp","thumbnails",".thumbnails","logs")
+    private val tempExtensions = setOf("tmp","temp","log","bak","part","partial","crdownload","cache","old","dmp","swp","swo")
+    private val cacheNames = setOf("cache","caches",".cache","temp","tmp",".tmp","thumbnails",".thumbnails","logs","code_cache","app_cache")
     private val largeLimit = 100L * 1024L * 1024L
     private val excluded = setOf("Android/data","Android/obb",".GriffinTrash")
+    private val protectedEmptyRoots = setOf("DCIM","Pictures","Movies","Music","Documents","Download","Android")
 
-    suspend fun scan(root: File, olderThan: Long = 0L, mode: ScanMode = ScanMode.FILES, onProgress: (Int) -> Unit = {}): List<ScanItem> =
-        withContext(Dispatchers.IO) {
-            val all = mutableListOf<File>()
-            val emptyDirs = mutableListOf<File>()
-            val queue = ArrayDeque<Pair<File,Int>>()
-            queue.add(root to 0)
-            while(queue.isNotEmpty() && all.size < 100000) {
-                val (dir,depth)=queue.removeFirst()
-                val rawChildren=try{dir.listFiles()}catch(_:SecurityException){null}
-                val children=rawChildren?.toList().orEmpty()
-                if(dir!=root && rawChildren!=null && rawChildren.isEmpty()) emptyDirs.add(dir)
-                for(f in children) {
-                    if(f.isDirectory) {
-                        val rel=runCatching{f.relativeTo(root).path}.getOrDefault(f.name)
-                        if(depth<18 && excluded.none{rel==it || rel.startsWith("$it/")}) queue.add(f to depth+1)
-                    } else if(f.isFile && f.canRead()) all.add(f)
-                }
-            }
-            val results=mutableListOf<ScanItem>()
-            val cutoff=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(180)
-            val duplicateHashes=mutableMapOf<String,MutableList<File>>()
-            val total=(all.size+emptyDirs.size).coerceAtLeast(1)
-            all.forEachIndexed { index,file ->
-                val ext=file.extension.lowercase()
-                val path=file.absolutePath.lowercase()
-                val category=categories.entries.firstOrNull{ext in it.value}?.key
-                val inCache=cacheNames.contains(file.parentFile?.name?.lowercase())
-                val temp=ext in tempExtensions && (olderThan==0L || file.lastModified()<olderThan)
-                val thumbnail=path.contains("/.thumbnails/") || path.contains("/thumbnails/") || file.name.startsWith(".thumb")
-                val media=ext in mediaExtensions
-                val chat=(path.contains("/whatsapp/")||path.contains("/telegram/"))&&media
-                val doubleExt=file.name.matches(Regex("(?i).+\\.(jpg|jpeg|png|pdf|mp4|mp3)\\.(apk|dex|jar|sh|js|exe)"))
-                val risky=doubleExt || (ext in setOf("dex","jar","sh","so","js","apk","xapk") && file.name.contains("payload",true))
-                val match=when(mode) {
-                    ScanMode.CLEANUP -> temp || inCache || thumbnail
-                    ScanMode.FILES -> true
-                    ScanMode.TEMP -> temp
-                    ScanMode.UNIMPORTANT -> inCache || thumbnail
-                    ScanMode.MEDIA -> media
-                    ScanMode.DOCUMENTS -> ext in categories["مستندات"].orEmpty()
-                    ScanMode.INSTALLERS -> ext in categories["تطبيقات APK"].orEmpty()
-                    ScanMode.LARGE -> file.length()>=largeLimit
-                    ScanMode.OLD -> file.lastModified() in 1 until cutoff
-                    ScanMode.EMPTY -> file.length()==0L
-                    ScanMode.THUMBNAILS -> thumbnail
-                    ScanMode.CHAT_APPS -> chat
-                    ScanMode.RISKY -> risky
-                    ScanMode.EMPTY_DIRS, ScanMode.DUPLICATES, ScanMode.LOW_QUALITY -> false
-                }
-                if(match) {
-                    val reason=when {
-                        temp -> "مؤقت"
-                        thumbnail -> "صور مصغرة مخبأة"
-                        inCache -> "مخلفات مجلد تخزين مؤقت"
-                        mode==ScanMode.CHAT_APPS && path.contains("whatsapp")->"وسائط واتساب"
-                        mode==ScanMode.CHAT_APPS && path.contains("telegram")->"وسائط تلجرام"
-                        mode==ScanMode.RISKY->"مؤشر خطورة للمراجعة"
-                        else->category ?: "ملفات أخرى"
-                    }
-                    results.add(ScanItem(file,file.length(),reason))
-                }
-                if(mode==ScanMode.DUPLICATES && ext in categories["صور"].orEmpty()) {
-                    val hash=runCatching{sha256(file)}.getOrNull()
-                    if(hash!=null) duplicateHashes.getOrPut(hash){mutableListOf()}.add(file)
-                }
-                if(mode==ScanMode.LOW_QUALITY && ext in categories["صور"].orEmpty()) {
-                    val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                    runCatching{BitmapFactory.decodeFile(file.absolutePath,options)}
-                    if(options.outWidth in 1..640 || options.outHeight in 1..480 || file.length()<45_000L)
-                        results.add(ScanItem(file,file.length(),"صورة منخفضة الدقة - راجعها"))
-                }
-                if(index%20==0 || index==all.lastIndex) onProgress(((index+1)*100/total).coerceIn(0,99))
-            }
-            if(mode==ScanMode.DUPLICATES) duplicateHashes.values.filter{it.size>1}.forEach{group->
-                group.drop(1).forEach{results.add(ScanItem(it,it.length(),"صورة مكررة"))}
-            }
-            if(mode==ScanMode.EMPTY_DIRS) emptyDirs.forEach{results.add(ScanItem(it,0L,"مجلد فارغ"))}
-            onProgress(100)
-            results.distinctBy{it.file.absolutePath}
+    suspend fun scan(
+        root: File,
+        olderThan: Long = 0L,
+        mode: ScanMode = ScanMode.FILES,
+        installedPackageNames: Set<String> = emptySet(),
+        onProgress: (Int) -> Unit = {}
+    ): List<ScanItem> = withContext(Dispatchers.IO) {
+        val all = mutableListOf<File>()
+        val emptyDirs = mutableListOf<File>()
+        val orphanAppRoots = mutableListOf<File>()
+        val queue = ArrayDeque<Pair<File,Int>>()
+        val mediaRoot = File(root, "Android/media")
+        if (mediaRoot.isDirectory) {
+            mediaRoot.listFiles()?.filter { it.isDirectory && it.name.matches(Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")) }
+                ?.filter { it.name !in installedPackageNames }
+                ?.forEach { orphanAppRoots.add(it) }
         }
+        queue.add(root to 0)
+        while(queue.isNotEmpty() && all.size < 100000) {
+            val (dir,depth)=queue.removeFirst()
+            val rawChildren=try{dir.listFiles()}catch(_:SecurityException){null}
+            val children=rawChildren?.toList().orEmpty()
+            if(dir!=root && rawChildren!=null && rawChildren.isEmpty() && dir.name !in protectedEmptyRoots) emptyDirs.add(dir)
+            for(f in children) {
+                if(f.isDirectory) {
+                    val rel=runCatching{f.relativeTo(root).path}.getOrDefault(f.name).replace(File.separatorChar,'/')
+                    if(depth<18 && excluded.none{rel==it || rel.startsWith("$it/")}) queue.add(f to depth+1)
+                } else if(f.isFile && f.canRead()) all.add(f)
+            }
+        }
+        val results=mutableListOf<ScanItem>()
+        val cutoff=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(180)
+        val duplicateHashes=mutableMapOf<String,MutableList<File>>()
+        val total=(all.size+emptyDirs.size).coerceAtLeast(1)
+        all.forEachIndexed { index,file ->
+            val ext=file.extension.lowercase()
+            val path=file.absolutePath.lowercase().replace('\\','/')
+            val category=categories.entries.firstOrNull{ext in it.value}?.key
+            val pathParts=path.split('/')
+            val inCache=pathParts.any{it in cacheNames}
+            val tempName=file.name.startsWith(".") && (ext in tempExtensions || file.name.lowercase().contains("temp") || file.name.lowercase().contains("cache"))
+            val temp=(ext in tempExtensions || tempName) && (olderThan==0L || file.lastModified()<olderThan)
+            val thumbnail=pathParts.any{it==".thumbnails" || it=="thumbnails"} || file.name.startsWith(".thumb",true) || file.name.startsWith("thumb_",true)
+            val installer=ext in categories["تطبيقات APK"].orEmpty()
+            val orphanApp=orphanAppRoots.any{path.startsWith(it.absolutePath.lowercase().replace('\\','/')+"/")}
+            val media=category in setOf("صور","فيديو","صوت")
+            val chat=(path.contains("/whatsapp/")||path.contains("/telegram/"))&&media
+            val doubleExt=file.name.matches(Regex("(?i).+\\.(jpg|jpeg|png|pdf|mp4|mp3)\\.(apk|dex|jar|sh|js|exe)"))
+            val risky=doubleExt || (ext in setOf("dex","jar","sh","so","js","apk","xapk") && file.name.contains("payload",true))
+            val match=when(mode) {
+                ScanMode.CLEANUP -> temp || inCache || thumbnail || installer || orphanApp
+                ScanMode.FILES -> true
+                ScanMode.TEMP -> temp
+                ScanMode.UNIMPORTANT -> inCache || thumbnail
+                ScanMode.MEDIA -> media
+                ScanMode.DOCUMENTS -> ext in categories["مستندات"].orEmpty()
+                ScanMode.INSTALLERS -> installer
+                ScanMode.LARGE -> file.length()>=largeLimit
+                ScanMode.OLD -> file.lastModified() in 1 until cutoff
+                ScanMode.EMPTY -> file.length()==0L
+                ScanMode.THUMBNAILS -> thumbnail
+                ScanMode.CHAT_APPS -> chat
+                ScanMode.RISKY -> risky
+                ScanMode.EMPTY_DIRS, ScanMode.DUPLICATES, ScanMode.LOW_QUALITY -> false
+            }
+            if(match) {
+                val reason=when {
+                    orphanApp -> "بقايا تطبيقات غير مثبتة"
+                    thumbnail -> "صور مصغرة مخبأة"
+                    installer -> "ملف APK للتثبيت"
+                    temp -> "ملف مؤقت"
+                    inCache -> "مخلفات ذاكرة مؤقتة للتطبيق"
+                    mode==ScanMode.CHAT_APPS && path.contains("whatsapp")->"وسائط واتساب"
+                    mode==ScanMode.CHAT_APPS && path.contains("telegram")->"وسائط تلجرام"
+                    mode==ScanMode.RISKY->"مؤشر خطورة للمراجعة"
+                    else->category ?: "ملفات أخرى"
+                }
+                results.add(ScanItem(file,file.length(),reason))
+            }
+            if(mode==ScanMode.DUPLICATES && ext in categories["صور"].orEmpty()) {
+                val hash=runCatching{sha256(file)}.getOrNull()
+                if(hash!=null) duplicateHashes.getOrPut(hash){mutableListOf()}.add(file)
+            }
+            if(mode==ScanMode.LOW_QUALITY && ext in categories["صور"].orEmpty()) {
+                val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                runCatching{BitmapFactory.decodeFile(file.absolutePath,options)}
+                if(options.outWidth in 1..640 || options.outHeight in 1..480 || file.length()<45_000L)
+                    results.add(ScanItem(file,file.length(),"صورة منخفضة الدقة - راجعها"))
+            }
+            if(index%20==0 || index==all.lastIndex) onProgress(((index+1)*100/total).coerceIn(0,99))
+        }
+        if(mode==ScanMode.DUPLICATES) duplicateHashes.values.filter{it.size>1}.forEach{group->
+            group.drop(1).forEach{results.add(ScanItem(it,it.length(),"صورة مكررة"))}
+        }
+        if(mode==ScanMode.EMPTY_DIRS || mode==ScanMode.CLEANUP) {
+            emptyDirs.forEach{results.add(ScanItem(it,0L,"مجلد فارغ"))}
+        }
+        onProgress(100)
+        results.distinctBy{it.file.absolutePath}
+    }
 
     private fun sha256(file:File):String {
         val digest=MessageDigest.getInstance("SHA-256")
@@ -139,7 +159,7 @@ class SystemCleanerEngine {
                     val ext=f.extension.lowercase();val parent=f.parentFile?.name?.lowercase()
                     val safeTemp=ext in setOf("tmp","temp","part","partial","crdownload","dmp")
                     val safeThumb=parent in setOf(".thumbnails","thumbnails") && ext in setOf("jpg","jpeg","png","webp")
-                    val safeCache=parent in setOf("cache","caches","temp","tmp","logs")
+                    val safeCache=parent in setOf("cache","caches",".cache","temp","tmp","logs","code_cache","app_cache")
                     if((safeTemp||safeThumb||safeCache)&&runCatching{f.delete()}.getOrDefault(false))removed++
                 }
             }
