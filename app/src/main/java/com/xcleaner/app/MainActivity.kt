@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.TimePickerDialog
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -77,6 +79,14 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send,"مشاركة Griffin"))
     }
     private fun openUsageAccess()=startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    private fun openBatterySettings() {
+        val actions=listOf(Settings.ACTION_POWER_USAGE_SUMMARY,"android.settings.BATTERY_SETTINGS",Settings.ACTION_SETTINGS)
+        val target=actions.firstOrNull { action -> Intent(action).resolveActivity(packageManager)!=null }
+        if(target==null) Toast.makeText(this,"تعذر فتح إعدادات البطارية على هذا الجهاز",Toast.LENGTH_LONG).show()
+        else runCatching { startActivity(Intent(target)) }.onFailure {
+            Toast.makeText(this,"تعذر فتح إعدادات البطارية",Toast.LENGTH_LONG).show()
+        }
+    }
     private fun usageAccessGranted():Boolean {
         val appOps=getSystemService(APP_OPS_SERVICE) as android.app.AppOpsManager
         @Suppress("DEPRECATION")
@@ -112,7 +122,7 @@ class MainActivity : ComponentActivity() {
         var languageDialog by remember{mutableStateOf(false)}
         var themeDialog by remember{mutableStateOf(false)}
         var deleteDialog by remember{mutableStateOf(false)}
-        var safeCleanupDialog by remember{mutableStateOf(false)}
+        var uninstallTarget by remember{mutableStateOf<ApplicationInfo?>(null)}
         var permanent by remember{mutableStateOf(false)}
         val ar=language=="ar"
         fun t(a:String,e:String)=if(ar)a else e
@@ -189,15 +199,12 @@ class MainActivity : ComponentActivity() {
                             item{Text(t("ماذا تريد أن تفعل؟","What would you like to do?"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
                             item{
                                 val tiles=listOf(
-                                    Triple("🧹",t("بحث التنظيف","Junk cleanup"),{runScan(ScanMode.CLEANUP)}),
                                     Triple("📁",t("مدير الملفات","File manager"),{runScan(ScanMode.FILES)}),
-                                    Triple("🔋",t("استهلاك البطارية","Battery usage"),{usage=recentAppUsage();page=3}),
+                                    Triple("🔋",t("استهلاك البطارية","Battery usage"),{openBatterySettings()}),
                                     Triple("📦",t("إلغاء تثبيت التطبيقات","Uninstall apps"),{apps=installedApps();page=4}),
                                     Triple("🖼️",t("الصور المكررة","Duplicate photos"),{runScan(ScanMode.DUPLICATES)}),
                                     Triple("🌄",t("صور منخفضة الجودة","Low quality photos"),{runScan(ScanMode.LOW_QUALITY)}),
-                                    Triple("📂",t("المجلدات الفارغة","Empty folders"),{runScan(ScanMode.EMPTY_DIRS)}),
                                     Triple("🗑️",t("سلة Griffin","Griffin Trash"),{loadTrash();page=5}),
-                                    Triple("⚙️",t("الإعدادات","Settings"),{page=2})
                                 )
                                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                                     tiles.chunked(3).forEach{row->
@@ -219,8 +226,8 @@ class MainActivity : ComponentActivity() {
                                 Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){
                                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                         Text(t("التنظيف الآمن","Safe cleanup"),fontWeight=FontWeight.Bold)
-                                        Text(t("يمكن تنظيف الملفات المؤقتة القديمة ومصغرات التخزين المؤقت والمجلدات الفارغة. لا يحذف التطبيق الصور الشخصية أو ملفات APK تلقائياً.","Old temporary files, thumbnail caches and empty folders can be cleaned. Personal photos and APK installers are never auto-deleted."))
-                                        Button(onClick={if(!accessGranted){page=6}else safeCleanupDialog=true},modifier=Modifier.fillMaxWidth()){Text(t("تنظيف آمن الآن","Run safe cleanup now"))}
+                                        Text(t("افحص الملفات المؤقتة ومخلفات cache والمصغرات أولاً. راجع النتائج وحدد ما تريد نقله إلى سلة Griffin؛ لن تُحذف ملفاتك الشخصية تلقائياً.","Scan temporary files, cache leftovers and thumbnails first. Review the results and choose what to move to Griffin Trash; personal files are never deleted automatically."))
+                                        Button(onClick={runScan(ScanMode.CLEANUP)},modifier=Modifier.fillMaxWidth()){Text(t("فحص الملفات غير المهمة","Scan junk files"))}
                                         if(message.isNotBlank())Text(message)
                                     }
                                 }
@@ -318,11 +325,22 @@ class MainActivity : ComponentActivity() {
                             item{Text(t("ترتيب تقديري حسب وقت الاستخدام خلال آخر 24 ساعة، وليس قياساً مباشراً لاستهلاك البطارية. لقراءة الاستهلاك الفعلي افتح صفحة بطارية النظام.","Estimated ranking by foreground usage in the last 24 hours, not direct battery measurements. Use Android Battery settings for actual battery usage."),style=MaterialTheme.typography.bodySmall)}
                             item{if(!usageAccessGranted())Button(onClick={openUsageAccess()}){Text(t("منح صلاحية إحصاءات الاستخدام","Grant usage access"))}}
                             items(usage,key={it.packageName}){u->ListItem(headlineContent={Text(runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(u.packageName,0)).toString()}.getOrDefault(u.packageName))},supportingContent={Text(u.packageName)},trailingContent={Text((u.totalTimeInForeground/60000).toString()+" min")})}
-                            item{Button(onClick={startActivity(Intent("android.settings.BATTERY_SETTINGS"))},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات البطارية في Android","Open Android battery settings"))}}
+                            item{Button(onClick={openBatterySettings()},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات استهلاك البطارية في Android","Open Android battery usage settings"))}}
                         }
                         4->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp)){
                             item{Text(t("التطبيقات المثبتة","Installed apps"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
-                            items(apps,key={it.packageName}){app->ListItem(headlineContent={Text(packageManager.getApplicationLabel(app).toString())},supportingContent={Text(app.packageName)},trailingContent={TextButton(onClick={startActivity(Intent(Intent.ACTION_DELETE,Uri.parse("package:"+app.packageName)))}){Text(t("إلغاء التثبيت","Uninstall"))}})}
+                            items(apps,key={it.packageName}){app->
+                                Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                    val appIcon=remember(app.packageName){runCatching{app.loadIcon(packageManager).toBitmap()}.getOrNull()}
+                                    if(appIcon!=null) Image(bitmap=appIcon.asImageBitmap(),contentDescription=packageManager.getApplicationLabel(app).toString(),modifier=Modifier.size(56.dp))
+                                    else Surface(Modifier.size(56.dp),shape=MaterialTheme.shapes.medium){Box(contentAlignment=Alignment.Center){Text("APP")}}
+                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                                        Text(packageManager.getApplicationLabel(app).toString(),fontWeight=FontWeight.SemiBold)
+                                        Text(app.packageName,style=MaterialTheme.typography.bodySmall)
+                                    }
+                                    TextButton(onClick={uninstallTarget=app}){Text(t("إلغاء التثبيت","Uninstall"))}
+                                }
+                            }
                         }
                         5->LazyColumn(Modifier.fillMaxSize().padding(padding).padding(12.dp)){
                             item{Text(t("سلة Griffin","Griffin Trash"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
@@ -380,22 +398,18 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-            if (safeCleanupDialog) {
+remove obsolete immediate cleanup dialog            if (uninstallTarget!=null) {
+                val target=uninstallTarget!!
                 AlertDialog(
-                    onDismissRequest={safeCleanupDialog=false},
-                    title={Text(t("تأكيد التنظيف الآمن","Confirm safe cleanup"))},
-                    text={Text(t("سيحذف Griffin الملفات المؤقتة القديمة ومصغرات التخزين المؤقت وبعض ملفات cache القديمة والمجلدات الفارغة فقط. لن يحذف الصور أو الفيديوهات أو الموسيقى أو المستندات أو ملفات APK الشخصية. هل تريد المتابعة؟","Griffin will remove only old temporary files, thumbnail cache, selected old cache files and empty folders. It will not delete personal photos, videos, music, documents or APK files. Continue?"))},
-                    confirmButton={
-                        TextButton(onClick={
-                            safeCleanupDialog=false
-                            scope.launch {
-                                val count=engine.removeSafeJunk(root,7)
-                                message=t("اكتمل التنظيف الآمن. الملفات المحذوفة: ","Safe cleanup complete. Files removed: ")+count
-                                Toast.makeText(this@MainActivity,message,Toast.LENGTH_LONG).show()
-                            }
-                        }){Text(t("تأكيد التنظيف","Confirm cleanup"))}
-                    },
-                    dismissButton={TextButton(onClick={safeCleanupDialog=false}){Text(t("إلغاء","Cancel"))}}
+                    onDismissRequest={uninstallTarget=null},
+                    title={Text(t("تأكيد إلغاء التثبيت","Confirm uninstall"))},
+                    text={Text(t("هل تريد فتح شاشة Android لإلغاء تثبيت التطبيق ","Open Android's uninstall screen for ")+packageManager.getApplicationLabel(target).toString()+t("؟","?")+t(" لن يتم إلغاء التثبيت دون موافقتك في شاشة النظام."," The app will not be removed without your confirmation in Android."))},
+                    confirmButton={TextButton(onClick={
+                        uninstallTarget=null
+                        runCatching{startActivity(Intent(Intent.ACTION_DELETE,Uri.parse("package:"+target.packageName)))}
+                            .onFailure{Toast.makeText(this@MainActivity,t("تعذر فتح شاشة إلغاء التثبيت","Could not open uninstall screen"),Toast.LENGTH_LONG).show()}
+                    }){Text(t("متابعة","Continue"))}},
+                    dismissButton={TextButton(onClick={uninstallTarget=null}){Text(t("إلغاء","Cancel"))}}
                 )
             }
             if (deleteDialog) {
