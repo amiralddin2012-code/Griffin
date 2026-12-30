@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
         var languageDialog by remember{mutableStateOf(false)}
         var themeDialog by remember{mutableStateOf(false)}
         var deleteDialog by remember{mutableStateOf(false)}
+        var safeCleanupDialog by remember{mutableStateOf(false)}
         var permanent by remember{mutableStateOf(false)}
         val ar=language=="ar"
         fun t(a:String,e:String)=if(ar)a else e
@@ -219,7 +220,7 @@ class MainActivity : ComponentActivity() {
                                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                         Text(t("التنظيف الآمن","Safe cleanup"),fontWeight=FontWeight.Bold)
                                         Text(t("يمكن تنظيف الملفات المؤقتة القديمة ومصغرات التخزين المؤقت والمجلدات الفارغة. لا يحذف التطبيق الصور الشخصية أو ملفات APK تلقائياً.","Old temporary files, thumbnail caches and empty folders can be cleaned. Personal photos and APK installers are never auto-deleted."))
-                                        Button(onClick={scope.launch{if(!accessGranted)requestStorageAccess() else {val count=engine.removeSafeJunk(root,7);message=t("حُذفت ملفات آمنة: ","Safe files removed: ")+count}}},modifier=Modifier.fillMaxWidth()){Text(t("تنظيف آمن الآن","Run safe cleanup now"))}
+                                        Button(onClick={if(!accessGranted){page=6}else safeCleanupDialog=true},modifier=Modifier.fillMaxWidth()){Text(t("تنظيف آمن الآن","Run safe cleanup now"))}
                                         if(message.isNotBlank())Text(message)
                                     }
                                 }
@@ -377,6 +378,24 @@ class MainActivity : ComponentActivity() {
                     confirmButton = {
                         TextButton(onClick = { themeDialog = false }) { Text(t("تم", "Done")) }
                     }
+                )
+            }
+            if (safeCleanupDialog) {
+                AlertDialog(
+                    onDismissRequest={safeCleanupDialog=false},
+                    title={Text(t("تأكيد التنظيف الآمن","Confirm safe cleanup"))},
+                    text={Text(t("سيحذف Griffin الملفات المؤقتة القديمة ومصغرات التخزين المؤقت وبعض ملفات cache القديمة والمجلدات الفارغة فقط. لن يحذف الصور أو الفيديوهات أو الموسيقى أو المستندات أو ملفات APK الشخصية. هل تريد المتابعة؟","Griffin will remove only old temporary files, thumbnail cache, selected old cache files and empty folders. It will not delete personal photos, videos, music, documents or APK files. Continue?"))},
+                    confirmButton={
+                        TextButton(onClick={
+                            safeCleanupDialog=false
+                            scope.launch {
+                                val count=engine.removeSafeJunk(root,7)
+                                message=t("اكتمل التنظيف الآمن. الملفات المحذوفة: ","Safe cleanup complete. Files removed: ")+count
+                                Toast.makeText(this@MainActivity,message,Toast.LENGTH_LONG).show()
+                            }
+                        }){Text(t("تأكيد التنظيف","Confirm cleanup"))}
+                    },
+                    dismissButton={TextButton(onClick={safeCleanupDialog=false}){Text(t("إلغاء","Cancel"))}}
                 )
             }
             if (deleteDialog) {
