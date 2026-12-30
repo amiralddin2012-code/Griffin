@@ -398,6 +398,7 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+            if (uninstallTarget != null) {
                 val target=uninstallTarget!!
                 AlertDialog(
                     onDismissRequest={uninstallTarget=null},
