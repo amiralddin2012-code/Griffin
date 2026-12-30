@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.format.Formatter
 import android.widget.Toast
@@ -46,6 +47,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private var accessGranted by mutableStateOf(false)
     private var usageAccessState by mutableStateOf(false)
+    private var batteryExemptState by mutableStateOf(false)
     private fun hasStorageAccess(): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         accessGranted=hasStorageAccess()
         usageAccessState=usageAccessGranted()
+        batteryExemptState=isIgnoringBatteryOptimizations()
         setContent { GriffinApp() }
     }
     override fun onResume() {
@@ -65,6 +68,7 @@ class MainActivity : ComponentActivity() {
         if(usageNow && !usageAccessState) Toast.makeText(this,"تم منح صلاحية إحصاءات الاستخدام بنجاح",Toast.LENGTH_SHORT).show()
         accessGranted=storageNow
         usageAccessState=usageNow
+        batteryExemptState=isIgnoringBatteryOptimizations()
     }
 
     private fun requestStorageAccess() {
@@ -73,12 +77,30 @@ class MainActivity : ComponentActivity() {
             catch (_:Exception) { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
         } else ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE),501)
     }
-    private fun donate() = startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Support%20Griffin")))
+    private fun donate() = runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.buymeacoffee.com/"))) }.onFailure { Toast.makeText(this,"تعذر فتح موقع Buy Me a Coffee",Toast.LENGTH_LONG).show() }
     private fun shareApp() {
         val send=Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,"Griffin — منظف ومدير ملفات مجاني بدون إعلانات أو مشتريات.")}
         startActivity(Intent.createChooser(send,"مشاركة Griffin"))
     }
     private fun openUsageAccess()=startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    private fun openBackgroundSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName"))) }
+            .onFailure { Toast.makeText(this,"تعذر فتح إعدادات التطبيق",Toast.LENGTH_LONG).show() }
+    }
+    private fun isIgnoringBatteryOptimizations():Boolean =
+        Build.VERSION.SDK_INT < 23 || (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+    private fun requestBatteryExemption() {
+        if (Build.VERSION.SDK_INT < 23 || isIgnoringBatteryOptimizations()) {
+            Toast.makeText(this,"السماح باستثناء تحسين البطارية مفعّل بالفعل",Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            startActivity(Intent("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",Uri.parse("package:$packageName")))
+        }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                .onFailure { Toast.makeText(this,"تعذر فتح إعدادات البطارية",Toast.LENGTH_LONG).show() }
+        }
+    }
     private fun openBatterySettings() {
         val actions=listOf("android.intent.action.POWER_USAGE_SUMMARY","android.settings.BATTERY_SETTINGS",Settings.ACTION_SETTINGS)
         val target=actions.firstOrNull { action -> Intent(action).resolveActivity(packageManager)!=null }
@@ -132,14 +154,16 @@ class MainActivity : ComponentActivity() {
         val stats=remember(page,accessGranted){android.os.StatFs(root.path)}
         val total=stats.totalBytes.coerceAtLeast(1L)
         val used=(total-stats.availableBytes).coerceAtLeast(0L)
-        val categories=listOf("الكل","مؤقت","مخلفات","صور","فيديو","صوت","مستندات","أرشيفات","تطبيقات APK","ملفات أخرى")
+        val categories=if(scanMode==ScanMode.CLEANUP)
+            listOf("الكل","مؤقت","مخلفات","بقايا تطبيقات","مجلدات فارغة","تطبيقات APK","صور مصغرة")
+        else listOf("الكل","مؤقت","مخلفات","صور","فيديو","صوت","مستندات","أرشيفات","تطبيقات APK","ملفات أخرى")
         val filtered=results.filter{filter=="الكل" || it.reason.contains(filter,true)}
 
         fun runScan(mode:ScanMode) {
             if(!hasStorageAccess()){message=t("امنح صلاحية الوصول من بطاقة الصلاحيات أدناه.","Grant storage access from the permissions card below.");page=0;return}
-            scanMode=mode;page=1;scanning=true;progress=0;selected=emptySet();message=""
+            scanMode=mode;page=1;scanning=true;progress=0;selected=emptySet();filter="الكل";message=""
             scope.launch {
-                try { results=engine.scan(root,mode=mode,onProgress={progress=it});message=t("اكتمل البحث: ","Search complete: ")+results.size+t(" نتيجة."," results.") }
+                try { results=engine.scan(root,mode=mode,installedPackageNames=packageManager.getInstalledPackages(0).map{it.packageName}.toSet(),onProgress={progress=it});message=t("اكتمل البحث: ","Search complete: ")+results.size+t(" نتيجة."," results.") }
                 catch(e:Exception){message=t("تعذر إكمال البحث: ","Search failed: ")+(e.localizedMessage?:"Unknown error")}
                 finally{scanning=false;progress=100}
             }
@@ -274,6 +298,11 @@ class MainActivity : ComponentActivity() {
                             item{OutlinedButton(onClick={shareApp()},modifier=Modifier.fillMaxWidth()){Text(t("مشاركة التطبيق","Share app"))}}
                             item{OutlinedButton(onClick={startActivity(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:pointtech91@gmail.com?subject=Griffin%20Support")))},modifier=Modifier.fillMaxWidth()){Text(t("اتصل بنا","Contact us"))}}
                             item{Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){Text(t("الأذونات والصلاحيات","Permissions and access"),fontWeight=FontWeight.Bold);Text(t("راجع الأذونات المطلوبة وحالتها. الأذونات الممنوحة تختفي من قائمة الطلبات.","Review required access and its status. Granted permissions disappear from the pending requests list."));Button(onClick={page=6},modifier=Modifier.fillMaxWidth()){Text(t("إدارة الأذونات","Manage permissions"))}}}}
+                            item{Divider();Text(t("العمل في الخلفية والبطارية","Background operation and battery"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)}
+                            item{Text(t("اسمح لـ Griffin بالعمل في الخلفية، وأزل تقييد تحسين البطارية حتى يتمكن WorkManager من تنفيذ الفحص المجدول بأفضل فرصة ممكنة. قد يؤخر Android التنفيذ رغم ذلك.","Allow Griffin to run in the background and exempt it from battery optimization so WorkManager has the best chance to run scheduled scans. Android may still delay execution."),style=MaterialTheme.typography.bodySmall)}
+                            item{Text(if(batteryExemptState)t("استثناء تحسين البطارية: مفعّل","Battery optimization exemption: enabled")else t("استثناء تحسين البطارية: غير مفعّل","Battery optimization exemption: not enabled"))}
+                            item{Button(onClick={openBackgroundSettings()},modifier=Modifier.fillMaxWidth()){Text(t("السماح بالعمل في الخلفية","Allow background activity"))}}
+                            item{OutlinedButton(onClick={requestBatteryExemption()},modifier=Modifier.fillMaxWidth()){Text(t("السماح باستخدام البطارية دون قيود","Allow unrestricted battery use"))}}
                             item{Divider();Text(t("التنظيف التلقائي المجدول","Scheduled automatic cleanup"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)}
                             item{Text(t("يشغّل تنظيفاً آمناً للملفات المؤقتة ومخلفات cache القديمة ومصغرات التخزين المؤقت فقط.","Runs safe cleanup for old temporary files, cache leftovers and thumbnail cache only."),style=MaterialTheme.typography.bodySmall)}
                             item{Button(onClick={
@@ -292,6 +321,17 @@ class MainActivity : ComponentActivity() {
                                             Text(t("مطلوب لفحص الملفات المشتركة وتصنيفها ونقل الملفات إلى سلة Griffin أو حذفها بعد تأكيدك. على Android 11 فأحدث ستفتح صفحة وصول جميع الملفات في إعدادات النظام.","Required to scan and classify shared files, move items to Griffin Trash, or delete them after confirmation. On Android 11 and later, Android Settings will open for All files access."))
                                             Button(onClick={requestStorageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("سماح بالوصول إلى الملفات","Allow file access"))}
                                         }
+                                    }
+                                }
+                            }
+                            item{
+                                Card(Modifier.fillMaxWidth()){
+                                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(t("تشغيل Griffin في الخلفية","Background operation"),fontWeight=FontWeight.Bold)
+                                        Text(t("إعداد اختياري من Android للتحكم في نشاط التطبيق بالخلفية.","Optional Android app setting for background activity."))
+                                        Button(onClick={openBackgroundSettings()},modifier=Modifier.fillMaxWidth()){Text(t("فتح إعدادات العمل بالخلفية","Open background settings"))}
+                                        Text(if(batteryExemptState)t("استثناء البطارية مفعّل","Battery exemption enabled")else t("استثناء البطارية غير مفعّل؛ قد يتأخر الفحص المجدول","Battery exemption is off; scheduled scans may be delayed"))
+                                        OutlinedButton(onClick={requestBatteryExemption()},modifier=Modifier.fillMaxWidth()){Text(t("السماح باستخدام البطارية دون قيود","Allow unrestricted battery use"))}
                                     }
                                 }
                             }
