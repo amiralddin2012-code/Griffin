@@ -1,4 +1,5 @@
 package com.xcleaner.app.core.engine
+
 import com.xcleaner.app.core.model.ScanItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,14 +14,32 @@ class CorpseFinderEngine {
             .map { d -> ScanItem(d, d.walkTopDown().filter { it.isFile }.sumOf { it.length() }, "orphan", d.name) }
     }
 }
+
 class SystemCleanerEngine {
-    private val temp = setOf("tmp", "log", "bak", "old")
+    private val safeTemporaryExtensions = setOf("tmp", "temp", "log", "bak", "part", "partial", "crdownload")
+
     suspend fun scan(dir: File, olderThan: Long) = withContext(Dispatchers.IO) {
-        dir.walkTopDown().filter { it.isFile }.filter {
-            it.extension.lowercase() in temp || (it.name.startsWith("Screenshot", true) && it.lastModified() < olderThan)
-        }.map { ScanItem(it, it.length(), "rule") }.toList()
+        val excluded = setOf("Android", "DCIM", "Pictures", "Movies", "Music")
+        val results = mutableListOf<ScanItem>()
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(dir to 0)
+        while (queue.isNotEmpty() && results.size < 5000) {
+            val (current, depth) = queue.removeFirst()
+            val children = try { current.listFiles()?.toList().orEmpty() } catch (_: SecurityException) { emptyList() }
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (depth < 5 && child.name !in excluded && child.name != "Android") queue.add(child to depth + 1)
+                } else if (child.isFile && child.lastModified() < olderThan &&
+                    child.extension.lowercase() in safeTemporaryExtensions) {
+                    results.add(ScanItem(child, child.length(), "temporary"))
+                    if (results.size >= 5000) break
+                }
+            }
+        }
+        results
     }
 }
+
 class DeduplicatorEngine {
     suspend fun findDuplicates(files: List<File>) = withContext(Dispatchers.IO) {
         files.filter { it.isFile }.groupBy { it.length() }.values.filter { it.size > 1 }.flatten()
