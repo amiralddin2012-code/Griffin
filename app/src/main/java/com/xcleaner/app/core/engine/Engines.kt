@@ -67,7 +67,8 @@ class SystemCleanerEngine {
             val category=categories.entries.firstOrNull{ext in it.value}?.key
             val pathParts=path.split('/')
             val inCache=pathParts.any{it in cacheNames}
-            val tempName=(file.name.startsWith(".") || file.name.startsWith("~" + 36.toChar())) && (ext in tempExtensions || file.name.lowercase().contains("temp") || file.name.lowercase().contains("cache")) || file.name.startsWith("temp",true) || file.name.startsWith("tmp",true)
+            val lowerName=file.name.lowercase()
+            val tempName=(file.name.startsWith(".") || file.name.startsWith("~" + 36.toChar())) && (ext in tempExtensions || lowerName.contains("temp") || lowerName.contains("cache") || lowerName in setOf(".tmp",".temp",".part",".partial",".log",".bak")) || file.name.startsWith("temp",true) || file.name.startsWith("tmp",true)
             val temp=(ext in tempExtensions || tempName) && (olderThan==0L || file.lastModified()<olderThan)
             val thumbnail=pathParts.any{it==".thumbnails" || it=="thumbnails"} || file.name.startsWith(".thumb",true) || file.name.startsWith("thumb_",true)
             val installer=ext in categories["تطبيقات APK"].orEmpty()
