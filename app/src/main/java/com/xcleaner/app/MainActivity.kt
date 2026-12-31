@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
     private var accessGranted by mutableStateOf(false)
     private var usageAccessState by mutableStateOf(false)
     private var batteryExemptState by mutableStateOf(false)
+    private var notificationsGranted by mutableStateOf(false)
     private fun hasStorageAccess(): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
         accessGranted=hasStorageAccess()
         usageAccessState=usageAccessGranted()
         batteryExemptState=isIgnoringBatteryOptimizations()
+        notificationsGranted=Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
         setContent { GriffinApp() }
     }
     override fun onResume() {
@@ -69,6 +71,13 @@ class MainActivity : ComponentActivity() {
         accessGranted=storageNow
         usageAccessState=usageNow
         batteryExemptState=isIgnoringBatteryOptimizations()
+        notificationsGranted=Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+            ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.POST_NOTIFICATIONS),502)
+        } else Toast.makeText(this,"إذن الإشعارات مفعّل بالفعل أو غير مطلوب على هذا الإصدار",Toast.LENGTH_SHORT).show()
     }
 
     private fun requestStorageAccess() {
@@ -321,6 +330,15 @@ class MainActivity : ComponentActivity() {
                                             Text(t("مطلوب لفحص الملفات المشتركة وتصنيفها ونقل الملفات إلى سلة Griffin أو حذفها بعد تأكيدك. على Android 11 فأحدث ستفتح صفحة وصول جميع الملفات في إعدادات النظام.","Required to scan and classify shared files, move items to Griffin Trash, or delete them after confirmation. On Android 11 and later, Android Settings will open for All files access."))
                                             Button(onClick={requestStorageAccess()},modifier=Modifier.fillMaxWidth()){Text(t("سماح بالوصول إلى الملفات","Allow file access"))}
                                         }
+                                    }
+                                }
+                            }
+                            item{
+                                Card(Modifier.fillMaxWidth()){
+                                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(t("الإشعارات","Notifications"),fontWeight=FontWeight.Bold)
+                                        Text(if(notificationsGranted)t("إذن الإشعارات مفعّل؛ يمكن عرض تنبيهات الفحص والجدولة.","Notifications are enabled for scan and schedule alerts.")else t("يتيح عرض تنبيهات انتهاء الفحص وحالة المهام المجدولة.","Allows Griffin to show scan completion and scheduled-task alerts."))
+                                        Button(onClick={requestNotificationPermission()},modifier=Modifier.fillMaxWidth(),enabled=!notificationsGranted){Text(if(notificationsGranted)t("الإذن مفعّل","Permission granted")else t("السماح بالإشعارات","Allow notifications"))}
                                     }
                                 }
                             }
